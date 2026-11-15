@@ -16,8 +16,13 @@ FROM node:20-alpine
 WORKDIR /app
 # runtime stage ต้องมี libssl.so.3 ด้วยเช่นกัน ไม่ใช่แค่ build stage (เป็นคนละ image กัน)
 RUN apk add --no-cache openssl
+COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
+# ต้อง copy package.json มาด้วย (ไม่ใช่แค่ dist/node_modules/prisma) เพราะ "npm run <script>"
+# เช่น `npm run prisma:seed` ที่ใช้ตอน seed ข้อมูลครั้งแรก ต้องอ่าน scripts จาก package.json
+# — CMD หลักของ container (node dist/main.js) ไม่ได้ใช้ npm เลยเพิ่ง require ไฟล์นี้ตอน
+# `docker compose exec api npm run ...` ของ Admin เท่านั้น
 EXPOSE 4000
 CMD ["node", "dist/main.js"]
