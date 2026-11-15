@@ -101,7 +101,11 @@ async function getOrCreateRule(
   wardId: string | null,
   ruleType: RuleType,
   ruleKey: string,
-  parameters: Record<string, unknown>,
+  // JSON-safe flat object (ไม่ใช้ Record<string, unknown> เพราะ Prisma's InputJsonValue
+  // ต้องการ value ที่เป็น JSON-compatible เท่านั้น — unknown ไม่ผ่าน type check ตอน build
+  // จริงใน container ที่ generate Prisma Client สมบูรณ์ แม้ sandbox พัฒนาจะไม่ฟ้อง เพราะใช้
+  // stub client (PrismaClient: any) ที่ข้าม type check ส่วนนี้ไปเฉย ๆ
+  parameters: Record<string, string | number | boolean | null>,
   weight: number | null,
   description: string,
 ) {
