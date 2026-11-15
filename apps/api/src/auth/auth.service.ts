@@ -111,6 +111,64 @@ export class AuthService {
     };
   }
 
+  /**
+   * INT-03: Google OAuth 2.0 SSO — ไม่สร้างบัญชีใหม่ให้ (ระบบ multi-tenant ตาม ADR-0003
+   * ต้องมี hospitalId/role ที่ Admin กำหนดไว้ก่อนเสมอ) ทำได้แค่ "ผูก" oauthGoogleId เข้ากับ
+   * บัญชีที่มีอยู่แล้วโดย match ด้วยอีเมล ครั้งแรกที่ Sign in ด้วย Google สำเร็จ
+   */
+  async loginWithGoogle(
+    profile: { googleId: string; email?: string; displayName?: string },
+    ipAddress?: string,
+  ) {
+    if (!profile.email) {
+      throw new UnauthorizedException('บัญชี Google นี้ไม่มีอีเมลที่ยืนยันแล้ว ไม่สามารถเข้าสู่ระบบได้');
+    }
+
+    let user = await this.prisma.user.findUnique({ where: { oauthGoogleId: profile.googleId } });
+
+    if (!user) {
+      user = await this.prisma.user.findUnique({ where: { email: profile.email } });
+      if (!user) {
+        throw new UnauthorizedException(
+          'ไม่พบบัญชีผู้ใช้ที่ผูกกับอีเมลนี้ในระบบ กรุณาติดต่อผู้ดูแลระบบ (Ward Admin) ให้สร้างบัญชีก่อนเข้าสู่ระบบด้วย Google',
+        );
+      }
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { oauthGoogleId: profile.googleId },
+      });
+    }
+
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('บัญชีผู้ใช้ไม่พร้อมใช้งาน');
+    }
+
+    const familyId = crypto.randomUUID();
+    const tokens = await this.issueTokenPair(user, familyId, ipAddress);
+
+    await this.auditLog.record({
+      hospitalId: user.hospitalId,
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'LOGIN',
+      entityType: 'User',
+      entityId: user.id,
+      ipAddress,
+    });
+
+    return {
+      ...tokens,
+      mustChangePassword: user.mustChangePassword,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        role: user.role,
+        hospitalId: user.hospitalId,
+        wardId: user.primaryWardId,
+      },
+    };
+  }
+
   /** NFR-02: Refresh Token Rotation — ออก token คู่ใหม่, revoke ตัวเก่า, ตรวจการเล่นซ้ำ (replay) */
   async refresh(rawRefreshToken: string, ipAddress?: string) {
     let payload: { sub: string };

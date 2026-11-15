@@ -325,6 +325,16 @@ export const authApi = {
     }
     clearSession();
   },
+  /** INT-03: จุดเริ่ม Google OAuth — ต้อง full-page navigate (ไม่ใช่ fetch) ไปให้ browser
+   * ตาม redirect ของ Google consent screen ได้จริง */
+  googleLoginUrl: () => `${BASE}/auth/google`,
+  /** INT-03 Step 3: แลก one-time code (จาก /auth/callback?code=...) เป็น token คู่จริง */
+  exchangeOauthCode: (code: string) =>
+    request<LoginResponse>('/auth/oauth/exchange', {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify({ code }),
+    }),
 };
 
 export interface CreateUserPayload {

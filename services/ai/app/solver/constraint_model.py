@@ -74,8 +74,16 @@ class HardConstraintBuilder:
                 for sc in self.shift_codes:
                     self.x[(u, d, sc)] = model.NewBoolVar(f"x_{u}_{d}_{sc}")
 
-        # Assumption literals: assumption_lit -> (rule_key, human explanation)
-        self.assumptions: dict[cp_model.IntVar, tuple[str, str]] = {}
+        # Assumption literals: index ของ assumption_lit (lit.Index()) -> (rule_key, human explanation)
+        #
+        # หมายเหตุสำคัญ (ortools >= 9.12): เดิม key ของ dict นี้คือตัว IntVar object เอง
+        # แต่ตั้งแต่ ortools 9.12 เป็นต้นไป IntVar override `__eq__` ไว้สร้าง constraint
+        # expression (เช่น `model.Add(v1 == v2)`) ทำให้ Python ถือว่า IntVar unhashable
+        # โดยอัตโนมัติ (นิยาม __eq__ โดยไม่นิยาม __hash__) — ใช้เป็น dict key ตรง ๆ ไม่ได้อีกแล้ว
+        # จึงเปลี่ยนมาคีย์ด้วย lit.Index() (int, คงที่ตลอดอายุของ lit) แทน และเก็บ list ของ
+        # literal object จริงแยกไว้ใน assumption_lits สำหรับส่งให้ model.AddAssumptions()
+        self.assumptions: dict[int, tuple[str, str]] = {}
+        self.assumption_lits: list[cp_model.IntVar] = []
 
         # MVP 2 Sprint 8: Incremental Re-solve — วันนอก resolve_window ถูกตรึงตาม
         # fixed_assignments ทั้งหมด (ทั้งที่มีเวรและวันว่าง) ส่วนในหน้าต่างปล่อยให้ Solver
@@ -123,8 +131,9 @@ class HardConstraintBuilder:
         return days
 
     def _assume(self, rule_key: str, explanation: str) -> cp_model.IntVar:
-        lit = self.model.NewBoolVar(f"assume_{rule_key}_{len(self.assumptions)}")
-        self.assumptions[lit] = (rule_key, explanation)
+        lit = self.model.NewBoolVar(f"assume_{rule_key}_{len(self.assumption_lits)}")
+        self.assumption_lits.append(lit)
+        self.assumptions[lit.Index()] = (rule_key, explanation)
         return lit
 
     def add_no_double_booking(self) -> None:
@@ -432,8 +441,7 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
     # SHIFT_PATTERN_CONTINUITY ที่ฟังก์ชัน _build_soft_objective ด้านบน)
     _build_soft_objective(model, builder, request)
 
-    assumption_lits = list(builder.assumptions.keys())
-    model.AddAssumptions(assumption_lits)
+    model.AddAssumptions(builder.assumption_lits)
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = request.time_limit_seconds
@@ -538,14 +546,14 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
     # Infeasible: วินิจฉัยด้วย Assumption — หา Sufficient Assumptions ที่ทำให้ Infeasible
     #
     # หมายเหตุสำคัญ (พบจาก Unit Test): SufficientAssumptionsForInfeasibility() คืนค่าเป็น
-    # "ดัชนีตัวแปร" (int, ตรงกับ IntVar.Index()) ไม่ใช่ตัว IntVar object เอง — ต้องสร้าง
-    # ตาราง index -> lit ก่อน ไม่เช่นนั้น `lit in builder.assumptions` จะไม่ match และคืน
-    # ลิสต์ว่างเงียบๆ (silent failure) ซึ่งขัดกับ AIP-01 ที่บังคับว่าต้องระบุเหตุผลได้ 100%
-    index_to_lit = {lit.Index(): lit for lit in builder.assumptions}
+    # "ดัชนีตัวแปร" (int, ตรงกับ IntVar.Index()) ไม่ใช่ตัว IntVar object เอง — builder.assumptions
+    # คีย์ด้วย index อยู่แล้ว (ดูหมายเหตุที่ __init__/_assume) จึง lookup ตรงได้เลยไม่ต้องสร้าง
+    # ตาราง index -> lit ย้อนกลับอีกชั้น — ถ้า index ไหนไม่พบใน dict ให้ข้ามเงียบ ๆ เช่นเดิม
     conflicting_indices = solver.SufficientAssumptionsForInfeasibility()
-    conflicting_lits = [index_to_lit[i] for i in conflicting_indices if i in index_to_lit]
-    conflicting_rule_keys = sorted({builder.assumptions[lit][0] for lit in conflicting_lits})
-    explanations = [builder.assumptions[lit][1] for lit in conflicting_lits]
+    conflicting_rule_keys = sorted(
+        {builder.assumptions[i][0] for i in conflicting_indices if i in builder.assumptions}
+    )
+    explanations = [builder.assumptions[i][1] for i in conflicting_indices if i in builder.assumptions]
 
     return ScheduleSuggestResult(
         status="INFEASIBLE",

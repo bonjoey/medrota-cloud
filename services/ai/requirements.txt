@@ -1,7 +1,7 @@
 fastapi==0.115.0
 uvicorn[standard]==0.31.0
 pydantic==2.9.2
-ortools==9.11.4210
+ortools==9.12.4544
 lightgbm==4.5.0
 pandas==2.2.3
 numpy==2.1.1

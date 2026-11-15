@@ -7,6 +7,7 @@ import { CreateLeaveRequestDto } from './dto/create-leave-request.dto';
 import { RejectLeaveRequestDto } from './dto/decide-leave-request.dto';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
+import { NotificationsService } from '../notifications/notifications.service';
 
 /** ฟิลด์สิทธิวันลาคงเหลือบน User ที่ผูกกับ LeaveType แต่ละประเภท (FR-U04) —
  * EMERGENCY/OTHER ไม่มีฟิลด์คู่กันใน schema จึงไม่หักวันลาอัตโนมัติ (ต้องจัดการนอกระบบ) */
@@ -51,6 +52,7 @@ export class LeavesService {
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
     private readonly aiJobService: AiJobService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(dto: CreateLeaveRequestDto, actor: CurrentUserPayload) {
@@ -169,17 +171,16 @@ export class LeavesService {
       },
     });
 
-    await this.prisma.notification.createMany({
-      data: approvers.map((approver) => ({
+    await this.notifications.createMany(
+      approvers.map((approver) => ({
         userId: approver.id,
-        channel: 'IN_APP' as const,
         category: 'LEAVE_REQUEST',
         title: isEmergency ? 'คำขอลาฉุกเฉิน — ต้องตอบกลับโดยเร็ว' : 'คำขอลาใหม่รออนุมัติ',
         body: `${requester.fullName} ยื่นคำขอลา${isEmergency ? ' (ฉุกเฉิน ตอบภายใน 15 นาทีตามนโยบาย)' : ''}`,
         relatedEntityType: 'LeaveRequest',
         relatedEntityId: leaveId,
       })),
-    });
+    );
   }
 
   private async getLeaveOrThrow(id: string, actor: CurrentUserPayload) {
@@ -271,18 +272,15 @@ export class LeavesService {
       }
     }
 
-    await this.prisma.notification.create({
-      data: {
-        userId: leave.userId,
-        channel: 'IN_APP',
-        category: 'LEAVE_DECISION',
-        title: 'คำขอลาได้รับการอนุมัติ',
-        body: incrementalResolveJobId
-          ? 'คำขอลาของคุณได้รับการอนุมัติแล้ว ระบบกำลังจัดเวรทดแทนให้อัตโนมัติ'
-          : 'คำขอลาของคุณได้รับการอนุมัติแล้ว',
-        relatedEntityType: 'LeaveRequest',
-        relatedEntityId: id,
-      },
+    await this.notifications.create({
+      userId: leave.userId,
+      category: 'LEAVE_DECISION',
+      title: 'คำขอลาได้รับการอนุมัติ',
+      body: incrementalResolveJobId
+        ? 'คำขอลาของคุณได้รับการอนุมัติแล้ว ระบบกำลังจัดเวรทดแทนให้อัตโนมัติ'
+        : 'คำขอลาของคุณได้รับการอนุมัติแล้ว',
+      relatedEntityType: 'LeaveRequest',
+      relatedEntityId: id,
     });
 
     await this.auditLog.record({
@@ -353,16 +351,13 @@ export class LeavesService {
       },
     });
 
-    await this.prisma.notification.create({
-      data: {
-        userId: leave.userId,
-        channel: 'IN_APP',
-        category: 'LEAVE_DECISION',
-        title: 'คำขอลาถูกปฏิเสธ',
-        body: dto.rejectionReason,
-        relatedEntityType: 'LeaveRequest',
-        relatedEntityId: id,
-      },
+    await this.notifications.create({
+      userId: leave.userId,
+      category: 'LEAVE_DECISION',
+      title: 'คำขอลาถูกปฏิเสธ',
+      body: dto.rejectionReason,
+      relatedEntityType: 'LeaveRequest',
+      relatedEntityId: id,
     });
 
     await this.auditLog.record({

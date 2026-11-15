@@ -7,6 +7,7 @@ import { CounterpartyDecisionDto, AdminDecisionDto } from './dto/decide-shift-sw
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchApprovedLeavesPayload } from '../common/utils/approved-leaves.util';
+import { NotificationsService } from '../notifications/notifications.service';
 
 /**
  * FR-U03, FR-A12, BP-02 (MVP 3 Sprint 9): แลกเวรระหว่างบุคลากร 2 คน
@@ -29,6 +30,7 @@ export class ShiftSwapsService {
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
     private readonly aiServiceClient: AiServiceClient,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(dto: CreateShiftSwapDto, actor: CurrentUserPayload) {
@@ -81,20 +83,17 @@ export class ShiftSwapsService {
       },
     });
 
-    await this.prisma.notification.create({
-      data: {
-        userId: counterpartyAssignment.userId,
-        channel: 'IN_APP',
-        category: 'SWAP_REQUEST',
-        title: 'มีคนขอแลกเวรกับคุณ',
-        body: `${requesterAssignment.user.fullName} เสนอแลกเวรวันที่ ${requesterAssignment.date
-          .toISOString()
-          .slice(0, 10)} (${requesterAssignment.shiftType.code}) กับเวรของคุณวันที่ ${counterpartyAssignment.date
-          .toISOString()
-          .slice(0, 10)} (${counterpartyAssignment.shiftType.code})`,
-        relatedEntityType: 'ShiftSwapRequest',
-        relatedEntityId: swap.id,
-      },
+    await this.notifications.create({
+      userId: counterpartyAssignment.userId,
+      category: 'SWAP_REQUEST',
+      title: 'มีคนขอแลกเวรกับคุณ',
+      body: `${requesterAssignment.user.fullName} เสนอแลกเวรวันที่ ${requesterAssignment.date
+        .toISOString()
+        .slice(0, 10)} (${requesterAssignment.shiftType.code}) กับเวรของคุณวันที่ ${counterpartyAssignment.date
+        .toISOString()
+        .slice(0, 10)} (${counterpartyAssignment.shiftType.code})`,
+      relatedEntityType: 'ShiftSwapRequest',
+      relatedEntityId: swap.id,
     });
 
     await this.auditLog.record({
@@ -403,16 +402,13 @@ export class ShiftSwapsService {
   }
 
   private async notifyDecision(userId: string, swapId: string, approved: boolean, body: string) {
-    await this.prisma.notification.create({
-      data: {
-        userId,
-        channel: 'IN_APP',
-        category: 'SWAP_DECISION',
-        title: approved ? 'คำขอแลกเวรได้รับการอนุมัติ' : 'คำขอแลกเวรไม่สำเร็จ',
-        body,
-        relatedEntityType: 'ShiftSwapRequest',
-        relatedEntityId: swapId,
-      },
+    await this.notifications.create({
+      userId,
+      category: 'SWAP_DECISION',
+      title: approved ? 'คำขอแลกเวรได้รับการอนุมัติ' : 'คำขอแลกเวรไม่สำเร็จ',
+      body,
+      relatedEntityType: 'ShiftSwapRequest',
+      relatedEntityId: swapId,
     });
   }
 
@@ -424,16 +420,15 @@ export class ShiftSwapsService {
         OR: [{ role: 'HEAD_NURSE', primaryWardId: wardId }, { role: { in: ['WARD_ADMIN', 'SUPER_ADMIN'] } }],
       },
     });
-    await this.prisma.notification.createMany({
-      data: admins.map((admin) => ({
+    await this.notifications.createMany(
+      admins.map((admin) => ({
         userId: admin.id,
-        channel: 'IN_APP' as const,
         category: 'SWAP_REQUEST',
         title: 'คำขอแลกเวรรอการอนุมัติ',
         body: 'ทั้งสองฝ่ายตอบรับการแลกเวรแล้ว รอการอนุมัติขั้นสุดท้ายจากท่าน',
         relatedEntityType: 'ShiftSwapRequest',
         relatedEntityId: swapId,
       })),
-    });
+    );
   }
 }

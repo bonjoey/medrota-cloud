@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ApiError } from '@/lib/api-client';
+import { ApiError, authApi } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 
 /**
  * FR-A01, NFR-02: หน้า Login — Username/Password
- * INT-03/04/05 (SSO Google/Microsoft/Facebook) เป็นงาน MVP 3 Sprint 11 — ยังไม่ทำใน Sprint 0
+ * INT-03: Google OAuth SSO ทำแล้ว (ตัดสินใจแล้ว: ทำเฉพาะ Google — Microsoft/Facebook ยังไม่ทำ)
  */
 export default function LoginPage() {
   const router = useRouter();
@@ -78,6 +78,22 @@ export default function LoginPage() {
         >
           {loading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'}
         </button>
+
+        <div className="flex items-center gap-2 text-xs text-gray-400">
+          <div className="h-px flex-1 bg-gray-200" />
+          <span>หรือ</span>
+          <div className="h-px flex-1 bg-gray-200" />
+        </div>
+
+        {/* INT-03: full-page navigate ไปที่ backend ตรง ๆ (ไม่ใช่ fetch) เพื่อให้ browser
+            ตาม redirect ไปหน้า consent ของ Google ได้จริง — ถ้าโรงพยาบาลยังไม่ตั้งค่า
+            GOOGLE_CLIENT_ID/SECRET ฝั่ง backend จะเจอ error message ที่อ่านเข้าใจได้ทันที */}
+        <a
+          href={authApi.googleLoginUrl()}
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-gray-300 px-3 py-2 text-base font-medium text-gray-700 hover:bg-gray-50"
+        >
+          เข้าสู่ระบบด้วย Google
+        </a>
       </form>
     </main>
   );

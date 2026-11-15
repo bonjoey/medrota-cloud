@@ -9,6 +9,8 @@ interface AuthContextValue {
   /** ยังโหลด currentUser จาก localStorage อยู่ (กันหน้าจอกระพริบไปหน้า login ก่อนรู้ผล) */
   loading: boolean;
   login: (employeeCodeOrEmail: string, password: string) => Promise<LoginResponse>;
+  /** INT-03: รับผลจากหน้า /auth/callback หลังแลก code ของ Google OAuth สำเร็จแล้ว */
+  applySession: (res: LoginResponse) => void;
   logout: () => Promise<void>;
 }
 
@@ -32,14 +34,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(false);
   }, []);
 
-  const login = useCallback(async (employeeCodeOrEmail: string, password: string) => {
-    const res = await authApi.login(employeeCodeOrEmail, password);
+  const applySession = useCallback((res: LoginResponse) => {
     localStorage.setItem('accessToken', res.accessToken);
     localStorage.setItem('refreshToken', res.refreshToken);
     localStorage.setItem('currentUser', JSON.stringify(res.user));
     setUser(res.user);
-    return res;
   }, []);
+
+  const login = useCallback(
+    async (employeeCodeOrEmail: string, password: string) => {
+      const res = await authApi.login(employeeCodeOrEmail, password);
+      applySession(res);
+      return res;
+    },
+    [applySession],
+  );
 
   const logout = useCallback(async () => {
     await authApi.logout();
@@ -47,7 +56,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     router.push('/login');
   }, [router]);
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, loading, login, applySession, logout }}>{children}</AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
