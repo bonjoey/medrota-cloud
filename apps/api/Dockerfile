@@ -10,7 +10,15 @@ COPY package*.json ./
 COPY prisma ./prisma
 RUN npm install
 COPY . .
-RUN npx prisma generate && npm run build
+# เดิม seed ใช้ `ts-node prisma/seed.ts` ตรง ๆ — บน Node 20-alpine ใน container นี้
+# ts-node พยายามโหลดไฟล์ผ่าน Node ESM loader แทน CJS require hook ของตัวเอง แล้ว throw
+# "Unknown file extension .ts" (เกิดเฉพาะใน container นี้ ไม่เกิดตอนรัน ts-node ตรง ๆ
+# นอก Docker) ไม่คุ้มจะไล่ debug ความแตกต่างของ ts-node บน Alpine จึง compile seed.ts
+# เป็น JS ธรรมดาไปเลยตอน build image (เหมือนที่ nest build ทำกับ src/ อยู่แล้ว) แล้วรัน
+# ด้วย node ตรง ๆ ตอน seed จริง — ไม่กระทบการรัน `ts-node prisma/seed.ts` ตอน dev ปกตินอก
+# Docker ซึ่งยังใช้ได้เหมือนเดิม (ดู package.json: prisma:seed ยังเป็น ts-node เหมือนเดิม,
+# prisma:seed:docker เป็นตัวใหม่สำหรับใน container นี้โดยเฉพาะ)
+RUN npx prisma generate && npm run build && npm run build:seed
 
 FROM node:20-alpine
 WORKDIR /app
@@ -18,6 +26,7 @@ WORKDIR /app
 RUN apk add --no-cache openssl
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/dist-seed ./dist-seed
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
 # ต้อง copy package.json มาด้วย (ไม่ใช่แค่ dist/node_modules/prisma) เพราะ "npm run <script>"

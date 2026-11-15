@@ -5,6 +5,7 @@
   "description": "MedRota Cloud API (NestJS) — Auth, RBAC, Workflow, Audit Log (ดู ADR-0002 สำหรับขอบเขตความรับผิดชอบเทียบกับ services/ai)",
   "scripts": {
     "build": "nest build",
+    "build:seed": "tsc -p tsconfig.seed.json",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
@@ -15,7 +16,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
-    "prisma:seed": "ts-node prisma/seed.ts"
+    "prisma:seed": "ts-node prisma/seed.ts",
+    "prisma:seed:docker": "node dist-seed/seed.js"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
