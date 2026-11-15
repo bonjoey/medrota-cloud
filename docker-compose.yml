@@ -81,15 +81,21 @@ services:
   web:
     build:
       context: ./apps/web
+      args:
+        # ต้องส่งผ่าน build arg (ไม่ใช่แค่ `environment:` ด้านล่าง) เพราะ
+        # next.config.mjs คำนวณปลายทางของ rewrites() ตอน "next build" แล้วฝังเป็น static
+        # string ไว้ใน .next/routes-manifest.json เลย — environment ของ container ตอน
+        # runtime มาทีหลังเกินไป ไม่มีผลกับค่าที่ฝังไว้แล้ว (ยืนยันด้วยการ build จริงแล้ว
+        # เทียบ routes-manifest.json) ดู apps/web/Dockerfile ว่ารับ ARG นี้ตรงไหน
+        NEXT_PUBLIC_API_BASE_URL: http://api:4000
     env_file:
       - ./apps/web/.env
     environment:
-      # เหตุผลเดียวกับที่ api ทำด้านบน: NEXT_PUBLIC_API_BASE_URL ใน .env.example เป็น
-      # localhost:4000 ซึ่งถูกสำหรับ browser เรียกจากเครื่อง host แต่ next.config.mjs
-      # เอาค่านี้ไปต่อใน rewrites() ซึ่งรันฝั่ง server (ข้าง "ใน" container web เอง) ตอน
-      # proxy /api/* ไปหา backend จริง — "localhost" ข้างในนั้นหมายถึง container web เอง
-      # ไม่ใช่ container api ทำให้ต่อไม่ติด (ECONNREFUSED 127.0.0.1:4000) ต้องชี้ไปที่
-      # hostname "api" ของ container เครือข่ายเดียวกันแทน
+      # เก็บไว้ด้วยเผื่อมีโค้ดอื่นอ่าน process.env ตอน runtime จริง (ปัจจุบันจุดเดียวที่
+      # ใช้ค่านี้คือ next.config.mjs ซึ่งต้องพึ่ง build arg ด้านบนเป็นหลัก) — เหตุผลเดียวกับ
+      # ที่ api service override DATABASE_URL/REDIS_URL ด้านบน: ค่า localhost:4000 ใน
+      # .env.example ถูกสำหรับ browser บนเครื่อง host แต่ข้างใน container web เอง
+      # "localhost" หมายถึงตัวเอง ไม่ใช่ container api ทำให้ต่อไม่ติด (ECONNREFUSED)
       NEXT_PUBLIC_API_BASE_URL: http://api:4000
     ports:
       - '3000:3000'
