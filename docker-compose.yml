@@ -1,5 +1,3 @@
-version: '3.9'
-
 # Dev environment ตาม Sprint 0 (MVP_ExecutionPlan หัวข้อ 5): Dev/UAT/Production แยกกัน
 # ไฟล์นี้คือ "Dev" — UAT/Production ตั้งค่าแยกใน CI/CD (ดู .github/workflows/ci.yml, ADR-0004)
 
@@ -85,6 +83,14 @@ services:
       context: ./apps/web
     env_file:
       - ./apps/web/.env
+    environment:
+      # เหตุผลเดียวกับที่ api ทำด้านบน: NEXT_PUBLIC_API_BASE_URL ใน .env.example เป็น
+      # localhost:4000 ซึ่งถูกสำหรับ browser เรียกจากเครื่อง host แต่ next.config.mjs
+      # เอาค่านี้ไปต่อใน rewrites() ซึ่งรันฝั่ง server (ข้าง "ใน" container web เอง) ตอน
+      # proxy /api/* ไปหา backend จริง — "localhost" ข้างในนั้นหมายถึง container web เอง
+      # ไม่ใช่ container api ทำให้ต่อไม่ติด (ECONNREFUSED 127.0.0.1:4000) ต้องชี้ไปที่
+      # hostname "api" ของ container เครือข่ายเดียวกันแทน
+      NEXT_PUBLIC_API_BASE_URL: http://api:4000
     ports:
       - '3000:3000'
     depends_on:
