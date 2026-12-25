@@ -58,5 +58,6 @@ jobs:
           test -n "$SEED_TEST_NURSE_PASSWORD" || { echo "ยังไม่ได้ตั้ง secret SEED_TEST_NURSE_PASSWORD"; exit 1; }
           node dist-seed/seed-test-data.js
           node dist-demo/prisma/seed-demo.js
+          node dist-demo/prisma/seed-uat.js
         env:
           SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}
