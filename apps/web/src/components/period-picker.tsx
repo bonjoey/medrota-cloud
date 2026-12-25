@@ -20,7 +20,7 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p:
     <div className="flex gap-2">
       <select
         aria-label="เดือน"
-        className={`${inputClass} w-40`}
+        className={`${inputClass} min-w-[136px]`}
         value={value.month}
         onChange={(e) => onChange({ ...value, month: Number(e.target.value) })}
       >
@@ -32,7 +32,7 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p:
       </select>
       <select
         aria-label="ปี"
-        className={`${inputClass} w-28`}
+        className={`${inputClass} min-w-[92px]`}
         value={value.year}
         onChange={(e) => onChange({ ...value, year: Number(e.target.value) })}
       >

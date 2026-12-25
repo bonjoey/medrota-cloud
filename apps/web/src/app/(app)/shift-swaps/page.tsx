@@ -87,7 +87,7 @@ export default function ShiftSwapsPage() {
     <div>
       <PageHeader
         title="แลกเวร"
-        description="เสนอแลกเวรกับเพื่อนร่วมงาน (FR-U03) — ต้องได้รับการตอบรับและอนุมัติจาก Admin ก่อนมีผลจริง (FR-A12)"
+        description="เสนอแลกเวรกับเพื่อนร่วมงาน — ต้องได้รับการตอบรับและอนุมัติจาก Admin ก่อนมีผลจริง"
         actions={<Button onClick={() => setShowForm(true)}>เสนอแลกเวรใหม่</Button>}
       />
 
@@ -241,7 +241,7 @@ function SwapCard({
             </p>
           )}
           {swap.status === 'REJECTED' && swap.rejectionReason && (
-            <p className="mt-1 text-xs text-gray-400">เหตุผลที่ปฏิเสธ: {swap.rejectionReason}</p>
+            <p className="mt-1 text-xs text-ink-muted">เหตุผลที่ปฏิเสธ: {swap.rejectionReason}</p>
           )}
         </div>
         <div className="flex flex-col items-end gap-2">
@@ -329,7 +329,7 @@ function CreateSwapModal({ onClose, onCreated }: { onClose: () => void; onCreate
               ))}
             </select>
           </Field>
-          <p className="text-xs text-gray-400">แสดงเฉพาะเวรในตารางเวรหน่วยงานของเดือนปัจจุบัน ({month}/{year})</p>
+          <p className="text-xs text-ink-muted">แสดงเฉพาะเวรในตารางเวรหน่วยงานของเดือนปัจจุบัน ({month}/{year})</p>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={onClose} type="button">
               ยกเลิก

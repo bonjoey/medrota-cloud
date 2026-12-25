@@ -3,274 +3,356 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useAuth } from '@/lib/auth-context';
 import {
-  ROLE_LABELS,
+  Bars3Icon,
+  CalendarDaysIcon,
+  ChartPieIcon,
+  ChevronDownIcon,
+  ClockIcon,
+  Cog6ToothIcon,
+  EllipsisVerticalIcon,
+  PresentationChartLineIcon,
+  ViewColumnsIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline';
+import { BellIcon } from '@heroicons/react/24/solid';
+import { useAuth } from '@/lib/auth-context';
+import { HospitalProvider, useHospital } from '@/lib/hospital-context';
+import {
   canManageHospitalSettings,
   canManageOrgStructure,
   canManagePayroll,
   canReviewOvertime,
   canViewUsers,
 } from '@/lib/roles';
-import { notificationsApi, type NotificationRecord, type Role } from '@/lib/api-client';
+import { notificationsApi, type Role } from '@/lib/api-client';
+import { Avatar } from '@/components/ui';
+import { BrandLogo } from '@/components/brand-logo';
 
-interface NavItem {
+type Icon = React.ComponentType<{ className?: string }>;
+interface NavLink {
   href: string;
   label: string;
   show: (role: Role) => boolean;
 }
+interface NavGroup {
+  label: string;
+  short: string;
+  icon: Icon;
+  items: NavLink[];
+}
 
-/** FR-A03: เมนู Dynamic ตามบทบาท — แสดงเฉพาะเมนูที่ Role นั้นมีสิทธิ์ */
-const NAV_ITEMS: NavItem[] = [
-  { href: '/dashboard', label: 'หน้าหลัก', show: () => true },
-  { href: '/schedules', label: 'ตารางเวร', show: () => true },
-  { href: '/department-schedule', label: 'ตารางเวรหน่วยงาน', show: () => true },
-  { href: '/my-schedule', label: 'เวรของฉัน', show: () => true },
-  { href: '/my-calendar', label: 'ปฏิทินของฉัน', show: () => true },
-  { href: '/leaves', label: 'คำขอลา', show: () => true },
-  { href: '/shift-swaps', label: 'แลกเวร', show: () => true },
-  { href: '/my-overtime', label: 'OT ของฉัน', show: () => true },
-  { href: '/my-fatigue', label: 'ความเหนื่อยล้าของฉัน', show: () => true },
-  { href: '/executive', label: 'ภาพรวมผู้บริหาร', show: canManagePayroll },
-  { href: '/forecast', label: 'คาดการณ์กำลังคน', show: canReviewOvertime },
-  { href: '/fatigue', label: 'ความเหนื่อยล้าของทีม', show: canReviewOvertime },
-  { href: '/attendance', label: 'เวลาลงงาน', show: canReviewOvertime },
-  { href: '/overtime', label: 'ตรวจและเบิก OT', show: canReviewOvertime },
-  { href: '/reports', label: 'รายงาน', show: canViewUsers },
-  { href: '/users', label: 'ผู้ใช้งาน', show: canViewUsers },
-  { href: '/wards', label: 'หอผู้ป่วย', show: canManageOrgStructure },
-  { href: '/departments', label: 'แผนก', show: canManageOrgStructure },
-  { href: '/shift-types', label: 'ประเภทเวร', show: canManageOrgStructure },
-  { href: '/scheduling-rules', label: 'กฎการจัดเวร', show: canManageOrgStructure },
-  { href: '/holidays', label: 'วันหยุดราชการ', show: canManageOrgStructure },
-  { href: '/hospital-settings', label: 'ตั้งค่าโรงพยาบาล', show: canManageHospitalSettings },
+const everyone = () => true;
+
+/** FR-A03: เมนู Dynamic ตามบทบาท — แสดงเฉพาะเมนูที่ Role นั้นมีสิทธิ์ (จัดกลุ่มตาม Prototype) */
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'จัดตารางเวร',
+    short: 'ตารางเวร',
+    icon: CalendarDaysIcon,
+    items: [
+      { href: '/schedules', label: 'ตารางเวร', show: everyone },
+      { href: '/department-schedule', label: 'ตารางเวรหน่วยงาน', show: everyone },
+      { href: '/my-schedule', label: 'เวรของฉัน', show: everyone },
+      { href: '/my-calendar', label: 'ปฏิทินของฉัน', show: everyone },
+      { href: '/leaves', label: 'คำขอลา', show: everyone },
+      { href: '/shift-swaps', label: 'แลกเวร', show: everyone },
+      { href: '/forecast', label: 'คาดการณ์กำลังคน', show: canReviewOvertime },
+    ],
+  },
+  {
+    label: 'เวลาทำงานและ OT',
+    short: 'OT',
+    icon: ClockIcon,
+    items: [
+      { href: '/my-overtime', label: 'OT ของฉัน', show: everyone },
+      { href: '/attendance', label: 'เวลาลงงาน', show: canReviewOvertime },
+      { href: '/overtime', label: 'ตรวจและเบิก OT', show: canReviewOvertime },
+    ],
+  },
+  {
+    label: 'รายงานสถิติ',
+    short: 'รายงาน',
+    icon: ChartPieIcon,
+    items: [
+      { href: '/reports/performance', label: 'ผลการปฏิบัติงานขึ้นเวร', show: canViewUsers },
+      { href: '/reports/overtime-claim', label: 'ผลการเบิกเงินล่วงเวลา', show: canReviewOvertime },
+      { href: '/fatigue', label: 'วิเคราะห์ความเหนื่อยล้า', show: canReviewOvertime },
+      { href: '/my-fatigue', label: 'ความเหนื่อยล้าของฉัน', show: everyone },
+      { href: '/reports', label: 'กำลังคน แลกเวร และการลา', show: canViewUsers },
+      { href: '/executive', label: 'ภาพรวมผู้บริหาร', show: canManagePayroll },
+    ],
+  },
+  {
+    label: 'ตั้งค่าระบบ',
+    short: 'ตั้งค่า',
+    icon: Cog6ToothIcon,
+    items: [
+      { href: '/users', label: 'ผู้ใช้งาน', show: canViewUsers },
+      { href: '/wards', label: 'หอผู้ป่วย', show: canManageOrgStructure },
+      { href: '/departments', label: 'แผนก', show: canManageOrgStructure },
+      { href: '/shift-types', label: 'ประเภทเวร', show: canManageOrgStructure },
+      { href: '/scheduling-rules', label: 'กฎการจัดเวร', show: canManageOrgStructure },
+      { href: '/holidays', label: 'วันหยุดราชการ', show: canManageOrgStructure },
+      { href: '/hospital-settings', label: 'ตั้งค่าโรงพยาบาล', show: canManageHospitalSettings },
+    ],
+  },
 ];
 
+/** หน้าที่ต้องการพื้นที่กว้าง ใช้แถบไอคอนแคบตาม Prototype */
+const isWidePage = (pathname: string) => pathname.startsWith('/schedules/') || pathname === '/department-schedule';
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
-  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) router.replace('/login');
   }, [loading, user, router]);
 
   if (loading || !user) {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-gray-400">กำลังโหลด...</div>;
+    return <div className="flex min-h-screen items-center justify-center text-sm text-ink-muted">กำลังโหลด...</div>;
   }
+  return (
+    <HospitalProvider>
+      <Shell role={user.role}>{children}</Shell>
+    </HospitalProvider>
+  );
+}
 
-  const items = NAV_ITEMS.filter((item) => item.show(user.role));
+function Shell({ role, children }: { role: Role; children: React.ReactNode }) {
+  const pathname = usePathname();
+  const hospital = useHospital();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [expandedOnWide, setExpandedOnWide] = useState(false);
+  const wide = isWidePage(pathname);
+  const slim = wide && !expandedOnWide;
+
+  useEffect(() => {
+    setDrawerOpen(false);
+    setExpandedOnWide(false);
+  }, [pathname]);
+
+  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.show(role)) })).filter((g) => g.items.length > 0);
+  const hrefs = groups.flatMap((g) => g.items.map((i) => i.href));
+  // เลือกเส้นทางที่ยาวที่สุด ไม่เช่นนั้น /reports จะติดสถานะเลือกพร้อมกับ /reports/performance
+  const activeHref = hrefs.filter((h) => pathname === h || pathname.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
 
   return (
     <div className="flex min-h-screen">
-      {/* Sidebar — desktop */}
-      <aside className="hidden w-60 flex-col border-r border-gray-200 bg-white p-4 md:flex">
-        <SidebarContent items={items} pathname={pathname} user={user} onLogout={logout} />
+      <aside
+        className={`sticky top-0 hidden h-screen shrink-0 flex-col md:flex print:hidden ${slim ? 'w-16 bg-brand-rail' : 'w-[227px] bg-brand-mist'}`}
+      >
+        {slim ? (
+          <Rail groups={groups} activeHref={activeHref} pathname={pathname} onExpand={() => setExpandedOnWide(true)} />
+        ) : (
+          <Sidebar groups={groups} activeHref={activeHref} pathname={pathname} onCollapse={wide ? () => setExpandedOnWide(false) : undefined} />
+        )}
       </aside>
 
-      {/* Mobile top bar + drawer */}
-      <div className="flex w-full flex-col md:hidden">
-        <header className="flex items-center justify-between border-b border-gray-200 bg-white p-3">
-          <span className="text-base font-semibold">MedRota Cloud</span>
-          <div className="flex items-center gap-2">
-            <NotificationBell />
-            <button
-              onClick={() => setMenuOpen(true)}
-              className="rounded-md border border-gray-300 px-3 py-1 text-sm"
-              aria-label="เปิดเมนู"
-            >
-              เมนู
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setDrawerOpen(false)}>
+          <div className="flex h-full w-[260px] flex-col bg-brand-mist" onClick={(e) => e.stopPropagation()}>
+            <Sidebar groups={groups} activeHref={activeHref} pathname={pathname} onCollapse={() => setDrawerOpen(false)} />
+          </div>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-3 px-4 pt-4 md:justify-end md:px-6 print:hidden">
+          <div className="flex min-w-0 items-center gap-2 md:hidden">
+            <button onClick={() => setDrawerOpen(true)} className="rounded-lg p-2 text-brand hover:bg-brand-mist" aria-label="เปิดเมนู">
+              <Bars3Icon className="h-6 w-6" />
             </button>
+            <BrandLogo src={hospital?.logoUrl} alt={hospital?.name ?? 'โลโก้โรงพยาบาล'} size={36} />
+          </div>
+          <div className="flex items-center gap-3">
+            <Link href="/profile" className="rounded-lg p-1 text-brand hover:bg-brand-mist" aria-label="ตั้งค่าโปรไฟล์">
+              <Cog6ToothIcon className="h-8 w-8" />
+            </Link>
+            <NotificationBell />
+            <UserMenu />
           </div>
         </header>
-        {menuOpen && (
-          <div className="fixed inset-0 z-40 flex bg-black/40" onClick={() => setMenuOpen(false)}>
-            <div className="flex h-full w-64 flex-col bg-white p-4" onClick={(e) => e.stopPropagation()}>
-              <SidebarContent
-                items={items}
-                pathname={pathname}
-                user={user}
-                onLogout={logout}
-                onNavigate={() => setMenuOpen(false)}
-              />
-            </div>
-          </div>
-        )}
-        <main className="flex-1 p-4">{children}</main>
+        <main className="min-w-0 flex-1 px-4 pb-8 pt-4 md:px-6">{children}</main>
       </div>
-
-      <main className="hidden flex-1 p-6 md:block">{children}</main>
     </div>
   );
 }
 
-function SidebarContent({
-  items,
-  pathname,
-  user,
-  onLogout,
-  onNavigate,
-}: {
-  items: NavItem[];
+interface NavProps {
+  groups: NavGroup[];
+  activeHref?: string;
   pathname: string;
-  user: { fullName: string; role: Role };
-  onLogout: () => void;
-  onNavigate?: () => void;
-}) {
+}
+
+function Sidebar({ groups, activeHref, pathname, onCollapse }: NavProps & { onCollapse?: () => void }) {
+  const hospital = useHospital();
+  const onDashboard = pathname === '/dashboard';
+  const activeGroup = groups.find((g) => g.items.some((i) => i.href === activeHref))?.label;
+  const [open, setOpen] = useState<string[]>([]);
+  useEffect(() => {
+    if (activeGroup) setOpen((prev) => (prev.includes(activeGroup) ? prev : [...prev, activeGroup]));
+  }, [activeGroup]);
+
   return (
     <>
-      <div className="mb-4 flex items-start justify-between">
-        <div>
-          <p className="text-base font-semibold">MedRota Cloud</p>
-          <p className="text-xs text-gray-400">บริหารจัดการเวรโรงพยาบาล</p>
-        </div>
-        <NotificationBell />
+      <div className="relative flex flex-col items-center px-3 pb-4 pt-4 text-center">
+        {onCollapse && (
+          <button onClick={onCollapse} className="absolute right-2 top-2 rounded p-1 text-ink-muted hover:bg-white" aria-label="ย่อเมนู">
+            <XMarkIcon className="h-5 w-5" />
+          </button>
+        )}
+        <BrandLogo src={hospital?.logoUrl} alt={hospital?.name ?? 'โลโก้โรงพยาบาล'} size={88} />
+        <p className="mt-2 text-lg font-bold text-brand">Smart Nurse Shift</p>
       </div>
-      <nav className="flex-1 space-y-1 overflow-y-auto">
-        {items.map((item) => {
-          const active = pathname === item.href || pathname.startsWith(item.href + '/');
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-6" aria-label="เมนูหลัก">
+        <Link
+          href="/dashboard"
+          aria-current={onDashboard ? 'page' : undefined}
+          className={`relative flex h-10 items-center gap-2 rounded-lg px-3 text-base ${onDashboard ? 'bg-brand-sage font-medium text-ink' : 'text-ink-muted hover:bg-white/70'}`}
+        >
+          {onDashboard && <span className="absolute -left-3 h-10 w-1.5 rounded-r bg-brand-sage" />}
+          <PresentationChartLineIcon className="h-6 w-6" /> Dashboard
+        </Link>
+        {groups.map((g) => {
+          const isOpen = open.includes(g.label);
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onNavigate}
-              className={`block rounded-md px-3 py-2 text-sm font-medium ${
-                active ? 'bg-shift-night text-white' : 'text-gray-700 hover:bg-gray-100'
-              }`}
-            >
-              {item.label}
-            </Link>
+            <div key={g.label}>
+              <button
+                onClick={() => setOpen((prev) => (isOpen ? prev.filter((x) => x !== g.label) : [...prev, g.label]))}
+                aria-expanded={isOpen}
+                className={`flex h-10 w-full items-center gap-2 rounded-lg px-3 text-base hover:bg-white/70 ${g.label === activeGroup ? 'font-medium text-ink' : 'text-ink-muted'}`}
+              >
+                <g.icon className="h-6 w-6 shrink-0" />
+                <span className="flex-1 truncate text-left">{g.label}</span>
+                <ChevronDownIcon className={`h-4 w-4 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+              </button>
+              {isOpen && (
+                <ul className="mt-1 space-y-1">
+                  {g.items.map((item) => {
+                    const active = item.href === activeHref;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          aria-current={active ? 'page' : undefined}
+                          className={`flex min-h-9 items-center gap-2 rounded-lg py-1 pl-5 pr-2 text-sm ${active ? 'bg-brand-sage font-medium text-ink' : 'text-ink-muted hover:bg-white/70'}`}
+                        >
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+                          {item.label}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           );
         })}
       </nav>
-      <div className="mt-6 border-t border-gray-200 pt-4">
-        <p className="truncate text-sm font-medium">{user.fullName}</p>
-        <p className="text-xs text-gray-400">{ROLE_LABELS[user.role]}</p>
-        <div className="mt-3 flex flex-col gap-1">
-          <Link href="/change-password" onClick={onNavigate} className="text-sm text-gray-500 hover:text-gray-800">
-            เปลี่ยนรหัสผ่าน
-          </Link>
-          <button onClick={onLogout} className="text-left text-sm text-risk-critical hover:opacity-80">
-            ออกจากระบบ
-          </button>
-        </div>
-      </div>
     </>
   );
 }
 
-const TIME_LABEL = (iso: string) =>
-  new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function Rail({ groups, activeHref, pathname, onExpand }: NavProps & { onExpand: () => void }) {
+  const hospital = useHospital();
+  const links = [
+    { href: '/dashboard', label: 'Dashboard', icon: PresentationChartLineIcon as Icon, active: pathname === '/dashboard' },
+    ...groups.map((g) => ({ href: g.items[0].href, label: g.short, icon: g.icon, active: g.items.some((i) => i.href === activeHref) })),
+  ];
+  return (
+    <nav className="flex flex-col items-center gap-5 pt-2" aria-label="เมนูหลัก">
+      <BrandLogo src={hospital?.logoUrl} alt={hospital?.name ?? 'โลโก้โรงพยาบาล'} size={53} />
+      {links.map((l) => (
+        <Link key={l.label} href={l.href} className={`flex w-full flex-col items-center gap-0.5 text-[11px] ${l.active ? 'font-bold text-brand' : 'text-ink-muted hover:text-brand'}`}>
+          <l.icon className="h-7 w-7" />
+          {l.label}
+        </Link>
+      ))}
+      <button onClick={onExpand} className="rounded p-1 text-ink-muted hover:text-brand" aria-label="ขยายเมนู">
+        <ViewColumnsIcon className="h-7 w-7" />
+      </button>
+    </nav>
+  );
+}
 
-/** FR-U08 (MVP 3 Sprint 11): Notification Center — poll unread count ทุก 30 วิ,
- * เปิด panel แล้วโหลดรายการล่าสุด 50 รายการ, คลิกแต่ละอันเพื่อ mark read */
-function NotificationBell() {
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const hospital = useHospital();
   const [open, setOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [items, setItems] = useState<NotificationRecord[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let mounted = true;
-    function poll() {
-      notificationsApi
-        .unreadCount()
-        .then((count) => mounted && setUnreadCount(count))
-        .catch(() => undefined);
-    }
-    poll();
-    const interval = setInterval(poll, 30_000);
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
     return () => {
-      mounted = false;
-      clearInterval(interval);
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
     };
   }, []);
-
-  useEffect(() => {
-    function onClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
-  }, []);
-
-  function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next) {
-      setLoading(true);
-      notificationsApi
-        .list()
-        .then(setItems)
-        .catch(() => setItems([]))
-        .finally(() => setLoading(false));
-    }
-  }
-
-  async function handleItemClick(n: NotificationRecord) {
-    if (!n.isRead) {
-      await notificationsApi.markRead(n.id).catch(() => undefined);
-      setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)) ?? prev);
-      setUnreadCount((c) => Math.max(0, c - 1));
-    }
-  }
-
-  async function handleMarkAll() {
-    await notificationsApi.markAllRead().catch(() => undefined);
-    setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? prev);
-    setUnreadCount(0);
-  }
-
+  if (!user) return null;
+  const itemClass = 'block w-full px-4 py-2.5 text-left text-base hover:bg-brand-mist';
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative" ref={ref}>
       <button
-        onClick={toggle}
-        className="relative rounded-md p-1.5 text-gray-500 hover:bg-gray-100"
-        aria-label="การแจ้งเตือน"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`เมนูผู้ใช้ ${user.fullName}`}
+        className="flex h-[55px] items-center gap-2 rounded-lg bg-[#89B3D9] pl-2 pr-1 text-left"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
-          <path d="M12 2a6 6 0 0 0-6 6v3.09c0 .7-.26 1.37-.74 1.89L4 14.5c-.76.82-.18 2.15.93 2.15h14.14c1.11 0 1.69-1.33.93-2.15l-1.26-1.52a2.6 2.6 0 0 1-.74-1.89V8a6 6 0 0 0-6-6ZM9.5 19a2.5 2.5 0 0 0 5 0h-5Z" />
-        </svg>
-        {unreadCount > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-risk-critical px-1 text-[10px] font-semibold text-white">
-            {unreadCount > 9 ? '9+' : unreadCount}
-          </span>
-        )}
+        <Avatar name={user.fullName} size={32} />
+        <span className="hidden max-w-[150px] sm:block">
+          <span className="block truncate text-base font-medium leading-5 text-ink">{user.fullName}</span>
+          <span className="block truncate text-sm leading-5 text-ink">{hospital?.name}</span>
+        </span>
+        <EllipsisVerticalIcon className="h-5 w-5 text-ink" />
       </button>
-
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-xl border border-gray-200 bg-white shadow-lg">
-          <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2">
-            <p className="text-sm font-medium">การแจ้งเตือน</p>
-            <button onClick={handleMarkAll} className="text-xs text-shift-night hover:underline">
-              อ่านทั้งหมด
-            </button>
-          </div>
-          <div className="max-h-96 overflow-y-auto">
-            {loading ? (
-              <p className="p-4 text-center text-sm text-gray-400">กำลังโหลด...</p>
-            ) : !items || items.length === 0 ? (
-              <p className="p-4 text-center text-sm text-gray-400">ไม่มีการแจ้งเตือน</p>
-            ) : (
-              items.map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => handleItemClick(n)}
-                  className={`block w-full border-b border-gray-50 px-3 py-2 text-left text-sm hover:bg-gray-50 ${
-                    n.isRead ? 'text-gray-500' : 'bg-blue-50/50 font-medium text-gray-800'
-                  }`}
-                >
-                  <p>{n.title}</p>
-                  <p className="mt-0.5 text-xs font-normal text-gray-400">{n.body}</p>
-                  <p className="mt-0.5 text-[11px] font-normal text-gray-300">{TIME_LABEL(n.createdAt)}</p>
-                </button>
-              ))
-            )}
-          </div>
+        <div className="absolute right-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-lg border border-field-border bg-white py-1 shadow-lg">
+          <Link href="/profile" className={itemClass} onClick={() => setOpen(false)}>
+            โปรไฟล์ของฉัน
+          </Link>
+          <Link href="/change-password" className={itemClass}>
+            เปลี่ยนรหัสผ่าน
+          </Link>
+          <button onClick={logout} className={`${itemClass} text-risk-critical`}>
+            ออกจากระบบ
+          </button>
         </div>
       )}
     </div>
+  );
+}
+
+/** FR-U08: จำนวนที่ยังไม่อ่าน poll ทุก 30 วินาที และเมื่อหน้าแจ้งเตือนส่งสัญญาณว่าอ่านแล้ว */
+function NotificationBell() {
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    let mounted = true;
+    const poll = () => {
+      notificationsApi
+        .unreadCount()
+        .then((count) => mounted && setUnread(count))
+        .catch(() => undefined);
+    };
+    poll();
+    const interval = setInterval(poll, 30_000);
+    window.addEventListener('notifications-changed', poll);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+      window.removeEventListener('notifications-changed', poll);
+    };
+  }, []);
+  return (
+    <Link href="/notifications" className="relative rounded-lg p-1 text-brand hover:bg-brand-mist" aria-label={`การแจ้งเตือน ยังไม่อ่าน ${unread} รายการ`}>
+      <BellIcon className="h-9 w-9" />
+      {unread > 0 && (
+        <span className="absolute inset-x-0 top-3 text-center text-xs font-bold text-white">{unread > 9 ? '9+' : unread}</span>
+      )}
+    </Link>
   );
 }

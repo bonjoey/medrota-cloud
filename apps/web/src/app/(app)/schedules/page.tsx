@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { CalendarDaysIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '@/lib/auth-context';
 import { canEditSchedule } from '@/lib/roles';
 import { ApiError, schedulesApi, wardsApi, type Schedule, type ScheduleStatus, type Ward } from '@/lib/api-client';
+import { THAI_MONTHS } from '@/lib/overtime-format';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -19,10 +21,6 @@ const STATUS_COLORS: Record<ScheduleStatus, string> = {
   APPROVED: '#3B82F6',
   PUBLISHED: '#16A34A',
 };
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
 
 /** FR-A08: รายการตารางเวรรายเดือนต่อหอผู้ป่วย — จุดเริ่มสร้างตารางใหม่ */
 export default function SchedulesPage() {
@@ -86,7 +84,8 @@ export default function SchedulesPage() {
     <div>
       <PageHeader
         title="ตารางเวร"
-        description="ตารางเวรประจำเดือนแยกตามหอผู้ป่วย (FR-A08)"
+        icon={CalendarDaysIcon}
+        description="ตารางเวรประจำเดือนแยกตามหอผู้ป่วย"
         actions={canCreate ? <Button onClick={openCreate}>+ สร้างตารางเวรใหม่</Button> : undefined}
       />
 
@@ -96,7 +95,7 @@ export default function SchedulesPage() {
         {loading ? (
           <Spinner />
         ) : schedules.length === 0 ? (
-          <p className="p-6 text-center text-sm text-gray-400">ยังไม่มีตารางเวร</p>
+          <p className="p-6 text-center text-sm text-ink-muted">ยังไม่มีตารางเวร</p>
         ) : (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-gray-200 text-gray-500">
@@ -112,13 +111,13 @@ export default function SchedulesPage() {
                 <tr key={s.id} className="border-b border-gray-100">
                   <td className="px-4 py-3">{s.ward?.name ?? wards.find((w) => w.id === s.wardId)?.name}</td>
                   <td className="px-4 py-3">
-                    {THAI_MONTHS[s.month - 1]} {s.year}
+                    {THAI_MONTHS[s.month - 1]} {s.year + 543}
                   </td>
                   <td className="px-4 py-3">
                     <Badge color={STATUS_COLORS[s.status]}>{STATUS_LABELS[s.status]}</Badge>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <Link href={`/schedules/${s.id}`} className="text-shift-afternoon hover:underline">
+                    <Link href={`/schedules/${s.id}`} className="text-brand hover:underline">
                       เปิดตาราง →
                     </Link>
                   </td>
@@ -158,14 +157,14 @@ export default function SchedulesPage() {
                   ))}
                 </select>
               </Field>
-              <Field label="ปี พ.ศ./ค.ศ.">
-                <input
-                  type="number"
-                  required
-                  className={inputClass}
-                  value={newYear}
-                  onChange={(e) => setNewYear(Number(e.target.value))}
-                />
+              <Field label="ปี พ.ศ.">
+                <select className={inputClass} value={newYear} onChange={(e) => setNewYear(Number(e.target.value))}>
+                  {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => (
+                    <option key={y} value={y}>
+                      {y + 543}
+                    </option>
+                  ))}
+                </select>
               </Field>
             </div>
 

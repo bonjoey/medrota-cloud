@@ -54,7 +54,7 @@ export default function HospitalSettingsPage() {
 
   return (
     <div>
-      <PageHeader title="ตั้งค่าโรงพยาบาล" description="นโยบายระดับองค์กร เช่น ช่วงชั่วโมงทำงานขั้นต่ำ/สูงสุดต่อเดือน (FR-A05)" />
+      <PageHeader title="ตั้งค่าโรงพยาบาล" description="นโยบายระดับองค์กร เช่น ช่วงชั่วโมงทำงานขั้นต่ำ/สูงสุดต่อเดือน" />
 
       {error && <Alert kind="error">{error}</Alert>}
       {success && <Alert kind="success">{success}</Alert>}

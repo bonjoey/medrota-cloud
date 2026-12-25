@@ -8,12 +8,15 @@ import {
   ApiError,
   aiJobsApi,
   downloadScheduleExport,
+  leavesApi,
   schedulesApi,
   shiftTypesApi,
   usersApi,
   type AiJob,
   type AssignmentExplanation,
   type ConflictCheckResult,
+  type LeaveRequestRecord,
+  type Schedule,
   type ScheduleAssignment,
   type ScheduleChangeLog,
   type ScheduleDetail,
@@ -21,7 +24,10 @@ import {
   type ShiftType,
   type UserRecord,
 } from '@/lib/api-client';
+import { sortShiftTypes } from '@/lib/shift-style';
 import { Alert, Badge, Button, Card, Spinner } from '@/components/ui';
+import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterView } from '@/components/roster-grid';
+import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -36,15 +42,11 @@ const STATUS_COLORS: Record<ScheduleStatus, string> = {
   APPROVED: '#3B82F6',
   PUBLISHED: '#16A34A',
 };
-const SHIFT_COLORS: Record<string, string> = { M: '#F59E0B', A: '#3B82F6', N: '#4C1D95' };
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
-const THAI_WEEKDAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
-
-function pad2(n: number) {
-  return String(n).padStart(2, '0');
+interface OpenCell {
+  person: RosterPerson;
+  date: string;
+  anchor: DOMRect;
+  mode: 'card' | 'edit';
 }
 
 /**
@@ -60,6 +62,13 @@ export default function ScheduleDetailPage() {
   const [staff, setStaff] = useState<UserRecord[]>([]);
   const [shiftTypes, setShiftTypes] = useState<ShiftType[]>([]);
   const [loading, setLoading] = useState(true);
+  const [siblings, setSiblings] = useState<Schedule[]>([]);
+  const [leaves, setLeaves] = useState<LeaveRequestRecord[]>([]);
+  const [view, setView] = useState<RosterView>('month');
+  const [weekIndex, setWeekIndex] = useState(0);
+  const [shiftFilter, setShiftFilter] = useState('');
+  const [openCell, setOpenCell] = useState<OpenCell | null>(null);
+  const closeCell = useCallback(() => setOpenCell(null), []);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -85,7 +94,10 @@ export default function ScheduleDetailPage() {
       const [s, u, st] = await Promise.all([schedulesApi.get(id), usersApi.list(), shiftTypesApi.list()]);
       setSchedule(s);
       setStaff(u.filter((x) => x.primaryWardId === s.wardId && x.status === 'ACTIVE'));
-      setShiftTypes(st);
+      setShiftTypes(sortShiftTypes(st));
+      // ข้อมูลประกอบ: ถ้าโหลดไม่ได้ ตารางหลักต้องยังใช้ได้
+      schedulesApi.list({ wardId: s.wardId }).then(setSiblings).catch(() => undefined);
+      leavesApi.list({ status: 'APPROVED' }).then(setLeaves).catch(() => undefined);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
     } finally {
@@ -111,15 +123,15 @@ export default function ScheduleDetailPage() {
     return () => clearInterval(timer);
   }, [aiJob]);
 
-  const daysInMonth = useMemo(() => {
-    if (!schedule) return 0;
-    return new Date(schedule.year, schedule.month, 0).getDate();
-  }, [schedule]);
-
-  const dateStrings = useMemo(() => {
-    if (!schedule) return [];
-    return Array.from({ length: daysInMonth }, (_, i) => `${schedule.year}-${pad2(schedule.month)}-${pad2(i + 1)}`);
-  }, [schedule, daysInMonth]);
+  const weeks = useMemo(() => (schedule ? weeksOfMonth(schedule.year, schedule.month) : []), [schedule]);
+  const wardId = schedule?.wardId;
+  const scheduleMonth = schedule && `${schedule.year}-${schedule.month}`;
+  useEffect(() => {
+    const i = weeks.findIndex((w) => w.includes(todayKey()));
+    setWeekIndex(Math.max(0, i));
+    // เปลี่ยนเฉพาะเมื่อย้ายเดือน ไม่ใช่ทุกครั้งที่แก้เวร
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleMonth, wardId]);
 
   const assignmentMap = useMemo(() => {
     const map = new Map<string, ScheduleAssignment>();
@@ -129,6 +141,11 @@ export default function ScheduleDetailPage() {
     });
     return map;
   }, [schedule]);
+
+  const isOnLeave = useCallback(
+    (userId: string, date: string) => leaves.some((l) => l.userId === userId && l.startDate.slice(0, 10) <= date && l.endDate.slice(0, 10) >= date),
+    [leaves],
+  );
 
   const violationKeys = useMemo(() => {
     const set = new Set<string>();
@@ -154,29 +171,39 @@ export default function ScheduleDetailPage() {
   const editable = schedule.status !== 'PUBLISHED' && canEditSchedule(user.role);
   const canApprove = canApproveSchedule(user.role);
 
-  async function handleDrop(userId: string, dateStr: string, shiftTypeId: string) {
-    setActionError(null);
-    try {
-      const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date: dateStr });
-      setSchedule((prev) => {
-        if (!prev) return prev;
-        const next = prev.assignments.filter((a) => a.id !== updated.id);
-        next.push(updated);
-        return { ...prev, assignments: next };
-      });
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'กำหนดเวรไม่สำเร็จ');
+  /** บันทึกทีละวัน เพราะ API ตรวจกฎรายวัน; คืนข้อความเมื่อมีวันที่บันทึกไม่ได้ (วันที่สำเร็จแล้วยังอยู่) */
+  async function saveDays(userId: string, dates: string[], shiftTypeId: string | null): Promise<string | null> {
+    const failed: string[] = [];
+    let message = '';
+    for (const date of dates) {
+      const existing = assignmentMap.get(`${userId}_${date}`);
+      try {
+        if (shiftTypeId) {
+          const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date });
+          setSchedule((prev) => prev && { ...prev, assignments: [...prev.assignments.filter((a) => a.id !== updated.id), updated] });
+        } else if (existing) {
+          await schedulesApi.removeAssignment(schedule!.id, existing.id);
+          setSchedule((prev) => prev && { ...prev, assignments: prev.assignments.filter((a) => a.id !== existing.id) });
+        }
+      } catch (err) {
+        failed.push(String(Number(date.slice(8))));
+        message = err instanceof ApiError ? err.message : 'บันทึกเวรไม่สำเร็จ';
+      }
     }
+    schedulesApi
+      .summary(schedule!.id)
+      .then((summary) => setSchedule((prev) => prev && { ...prev, summary }))
+      .catch(() => undefined);
+    return failed.length ? `บันทึกวันที่ ${failed.join(', ')} ไม่ได้: ${message}` : null;
   }
 
-  async function handleRemove(assignmentId: string) {
-    setActionError(null);
-    try {
-      await schedulesApi.removeAssignment(schedule!.id, assignmentId);
-      setSchedule((prev) => (prev ? { ...prev, assignments: prev.assignments.filter((a) => a.id !== assignmentId) } : prev));
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'ลบเวรไม่สำเร็จ');
-    }
+  async function handleDrop(userId: string, date: string, shiftTypeId: string) {
+    setActionError(await saveDays(userId, [date], shiftTypeId));
+  }
+
+  function openSibling(year: number, month: number) {
+    const found = siblings.find((x) => x.year === year && x.month === month);
+    return found ? () => router.push(`/schedules/${found.id}`) : undefined;
   }
 
   async function handleCheckConflicts() {
@@ -271,24 +298,51 @@ export default function ScheduleDetailPage() {
     }
   }
 
+  const today = todayKey();
+  const [todayYear, todayMonth] = today.split('-').map(Number);
+  const isCurrentMonth = schedule.year === todayYear && schedule.month === todayMonth;
+  const goToday = isCurrentMonth
+    ? () => {
+        setView('week');
+        setWeekIndex(weeks.findIndex((w) => w.includes(today)));
+      }
+    : openSibling(todayYear, todayMonth);
+  const before = new Date(schedule.year, schedule.month - 2, 1);
+  const after = new Date(schedule.year, schedule.month, 1);
+  const goPrev = view === 'week' && weekIndex > 0 ? () => setWeekIndex(weekIndex - 1) : openSibling(before.getFullYear(), before.getMonth() + 1);
+  const goNext =
+    view === 'week' && weekIndex < weeks.length - 1 ? () => setWeekIndex(weekIndex + 1) : openSibling(after.getFullYear(), after.getMonth() + 1);
+  const people: RosterPerson[] = staff.map((u) => ({ id: u.id, name: u.fullName, sub: `${u.positionLevel} · ${u.employeeCode}` }));
+  const scheduled = new Set(schedule.assignments.map((a) => a.userId));
+  const openAssignment = openCell && assignmentMap.get(`${openCell.person.id}_${openCell.date}`);
+
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <button onClick={() => router.push('/schedules')} className="text-sm text-gray-400 hover:text-gray-700">
-            ← กลับไปรายการตารางเวร
-          </button>
-          <h1 className="mt-1 text-xl font-semibold">
-            {schedule.ward?.name} — {THAI_MONTHS[schedule.month - 1]} {schedule.year}
-          </h1>
-        </div>
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <button onClick={() => router.push('/schedules')} className="text-sm text-brand hover:underline">
+          ← ตารางเวรทั้งหมด
+        </button>
         <Badge color={STATUS_COLORS[schedule.status]}>{STATUS_LABELS[schedule.status]}</Badge>
       </div>
+      <RosterToolbar
+        title="ตารางเวร"
+        subtitle={schedule.ward?.name}
+        month={schedule.month}
+        year={schedule.year}
+        view={view}
+        onView={setView}
+        onToday={goToday}
+        onPrev={goPrev}
+        onNext={goNext}
+        shiftTypes={shiftTypes}
+        shiftFilter={shiftFilter}
+        onShiftFilter={setShiftFilter}
+      />
 
       {actionError && <Alert kind="error">{actionError}</Alert>}
 
       {/* FR-A11: ปุ่ม Workflow */}
-      <Card className="mb-4 flex flex-wrap items-center gap-2">
+      <Card className="mb-4 mt-2 flex flex-wrap items-center gap-2">
         {schedule.status === 'DRAFT' && canEditSchedule(user.role) && (
           <Button onClick={() => runWorkflow('submit')} disabled={actionBusy}>
             ส่งตรวจทาน
@@ -315,7 +369,7 @@ export default function ScheduleDetailPage() {
           </>
         )}
         <Button variant="secondary" onClick={handleCheckConflicts} disabled={checking}>
-          {checking ? 'กำลังตรวจสอบ...' : 'ตรวจสอบความขัดแย้ง (FR-A10)'}
+          {checking ? 'กำลังตรวจสอบ...' : 'ตรวจกฎการจัดเวร'}
         </Button>
         {editable && (
           <Button
@@ -323,7 +377,7 @@ export default function ScheduleDetailPage() {
             onClick={startAutoSuggest}
             disabled={aiJob !== null && aiJob.status !== 'SUCCEEDED' && aiJob.status !== 'FAILED'}
           >
-            ✨ ให้ AI จัดเวรให้ (Auto-suggest)
+            ให้ AI จัดเวรให้
           </Button>
         )}
         {editable && (
@@ -414,7 +468,7 @@ export default function ScheduleDetailPage() {
               </p>
               <div className="mb-3 flex flex-wrap gap-4 text-sm">
                 <div>
-                  <span className="text-gray-400">ดัชนีความเป็นธรรม (Fairness): </span>
+                  <span className="text-ink-muted">ดัชนีความเป็นธรรม (Fairness): </span>
                   <span className="font-medium">
                     {aiJob.resultPayload.quality_score?.fairness_index != null
                       ? `${(aiJob.resultPayload.quality_score.fairness_index * 100).toFixed(0)}%`
@@ -422,13 +476,13 @@ export default function ScheduleDetailPage() {
                   </span>
                 </div>
                 <div>
-                  <span className="text-gray-400">Gini Coefficient: </span>
+                  <span className="text-ink-muted">Gini Coefficient: </span>
                   <span className="font-medium">
                     {aiJob.resultPayload.quality_score?.gini_coefficient?.toFixed(2) ?? '-'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-gray-400">คาด OT รวม: </span>
+                  <span className="text-ink-muted">คาด OT รวม: </span>
                   <span className="font-medium">
                     {aiJob.resultPayload.quality_score?.predicted_total_ot_hours?.toFixed(1) ?? '-'} ชม.
                   </span>
@@ -439,16 +493,15 @@ export default function ScheduleDetailPage() {
                   ? 'จัดตามกำลังคนที่คาดการณ์ของเดือนนี้'
                   : 'จัดตามจำนวนคนขั้นต่ำในกฎ (ไม่ได้ใช้ผลคาดการณ์ หรือผลคาดการณ์ยังไม่ครบทั้งเดือน)'}
               </p>
-              <p className="mb-2 text-xs text-gray-400">
-                ช่องสีม่วงประ (เส้นประ) บนตารางด้านล่างคือข้อเสนอของ AI — คลิกช่องนั้นเพื่อดูเหตุผล
-                แล้วกด &quot;ใช้ผลเสนอนี้&quot; เพื่อบันทึกจริง
+              <p className="mb-2 text-xs text-ink-muted">
+                ช่องที่มีเส้นประคือข้อเสนอของ AI กดเพื่อดูเหตุผล แล้วกด &quot;ใช้ผลเสนอนี้&quot; เพื่อบันทึก
               </p>
               <div className="flex gap-2">
                 <Button onClick={applyAiJob} disabled={applyingAiJob}>
-                  {applyingAiJob ? 'กำลังบันทึก...' : 'ใช้ผลเสนอนี้ (Apply)'}
+                  {applyingAiJob ? 'กำลังบันทึก...' : 'ใช้ผลเสนอนี้'}
                 </Button>
                 <Button variant="secondary" onClick={discardAiJob} disabled={applyingAiJob}>
-                  ไม่ใช้ (Discard)
+                  ไม่ใช้
                 </Button>
               </div>
             </div>
@@ -463,7 +516,7 @@ export default function ScheduleDetailPage() {
             <p className="font-medium">
               เหตุผลของ AI — {explainCell.date} ({explainCell.shift_type_code})
             </p>
-            <button onClick={() => setExplainCell(null)} className="text-sm text-gray-400 hover:text-gray-700">
+            <button onClick={() => setExplainCell(null)} className="text-sm text-ink-muted hover:text-gray-700">
               ปิด ✕
             </button>
           </div>
@@ -487,12 +540,12 @@ export default function ScheduleDetailPage() {
           {changeLogs === null ? (
             <Spinner />
           ) : changeLogs.length === 0 ? (
-            <p className="text-sm text-gray-400">ยังไม่มีประวัติการแก้ไข</p>
+            <p className="text-sm text-ink-muted">ยังไม่มีประวัติการแก้ไข</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {changeLogs.map((log) => (
                 <li key={log.id} className="border-b border-gray-100 pb-2">
-                  <span className="text-gray-400">{new Date(log.createdAt).toLocaleString('th-TH')}</span> —{' '}
+                  <span className="text-ink-muted">{new Date(log.createdAt).toLocaleString('th-TH')}</span> —{' '}
                   <span className="font-medium">{log.changeType}</span>
                   {log.reason && <span className="text-gray-500"> ({log.reason})</span>}
                 </li>
@@ -502,123 +555,74 @@ export default function ScheduleDetailPage() {
         </Card>
       )}
 
-      {/* Palette ประเภทเวรสำหรับลากไปวางในตาราง */}
-      {editable && (
-        <Card className="mb-4">
-          <p className="mb-2 text-sm text-gray-500">ลากประเภทเวรไปวางบนช่องในตาราง เพื่อกำหนดเวร (คลิกช่องที่มีเวรอยู่แล้วเพื่อลบ)</p>
-          <div className="flex flex-wrap gap-2">
-            {shiftTypes.map((s) => (
-              <div
-                key={s.id}
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData('shiftTypeId', s.id)}
-                className="cursor-grab select-none rounded-md px-3 py-1 text-sm font-medium text-white active:cursor-grabbing"
-                style={{ backgroundColor: SHIFT_COLORS[s.code] ?? '#059669' }}
-                title={`${s.name} (${s.startTime}-${s.endTime})`}
-              >
-                {s.code}
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
+      <RosterGrid
+        people={people}
+        days={view === 'week' ? (weeks[weekIndex] ?? []) : weeks.flat()}
+        view={view}
+        shiftFilter={shiftFilter}
+        emptyLabel="ไม่มีบุคลากรประจำหอผู้ป่วยนี้"
+        cellOf={(userId, date) => {
+          const key = `${userId}_${date}`;
+          const proposal = previewMap.get(key);
+          return {
+            shift: assignmentMap.get(key)?.shiftType,
+            proposed: proposal && shiftTypes.find((t) => t.code === proposal.shift_type_code),
+            onLeave: isOnLeave(userId, date),
+            off: scheduled.has(userId),
+            violation: violationKeys.has(key),
+          };
+        }}
+        onDropShift={editable ? handleDrop : undefined}
+        onCellClick={(person, date, anchor) => {
+          const key = `${person.id}_${date}`;
+          const proposal = previewMap.get(key);
+          if (proposal) setExplainCell(proposal);
+          else if (assignmentMap.has(key)) setOpenCell({ person, date, anchor, mode: 'card' });
+          else if (editable) setOpenCell({ person, date, anchor, mode: 'edit' });
+        }}
+      />
+      <div className="sticky bottom-0 z-20 mt-3 bg-white py-3">
+        <ShiftLegend shiftTypes={shiftTypes} draggable={editable} />
+        {editable && <p className="mt-2 text-sm text-ink-muted">กดช่องในตารางเพื่อกำหนดเวร หรือลากป้ายเวรด้านบนไปวาง</p>}
+      </div>
 
-      {/* Grid ตารางเวร */}
-      <Card className="overflow-x-auto p-0">
-        <table className="border-collapse text-sm">
-          <thead>
-            <tr>
-              <th className="sticky left-0 z-10 min-w-[160px] border-b border-r border-gray-200 bg-white px-3 py-2 text-left">
-                บุคลากร
-              </th>
-              {dateStrings.map((d, i) => {
-                const weekday = new Date(schedule.year, schedule.month - 1, i + 1).getDay();
-                return (
-                  <th
-                    key={d}
-                    className={`min-w-[44px] border-b border-gray-200 px-1 py-2 text-center font-normal ${
-                      weekday === 0 || weekday === 6 ? 'bg-gray-50' : ''
-                    }`}
-                  >
-                    <div>{i + 1}</div>
-                    <div className="text-xs text-gray-400">{THAI_WEEKDAYS[weekday]}</div>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {staff.length === 0 && (
-              <tr>
-                <td colSpan={daysInMonth + 1} className="px-4 py-6 text-center text-sm text-gray-400">
-                  ไม่มีบุคลากรประจำหอผู้ป่วยนี้
-                </td>
-              </tr>
-            )}
-            {staff.map((person) => (
-              <tr key={person.id}>
-                <td className="sticky left-0 z-10 border-b border-r border-gray-200 bg-white px-3 py-2">
-                  <div className="font-medium">{person.fullName}</div>
-                  <div className="text-xs text-gray-400">{person.employeeCode}</div>
-                </td>
-                {dateStrings.map((d) => {
-                  const assignment = assignmentMap.get(`${person.id}_${d}`);
-                  const hasViolation = violationKeys.has(`${person.id}_${d}`);
-                  const preview = previewMap.get(`${person.id}_${d}`);
-                  return (
-                    <td
-                      key={d}
-                      onDragOver={(e) => editable && e.preventDefault()}
-                      onDrop={(e) => {
-                        if (!editable) return;
-                        e.preventDefault();
-                        const shiftTypeId = e.dataTransfer.getData('shiftTypeId');
-                        if (shiftTypeId) handleDrop(person.id, d, shiftTypeId);
-                      }}
-                      onClick={() => {
-                        if (preview) {
-                          setExplainCell(preview);
-                        } else if (editable && assignment) {
-                          handleRemove(assignment.id);
-                        }
-                      }}
-                      className={`border-b border-gray-100 p-1 text-center ${
-                        editable || preview ? 'cursor-pointer' : ''
-                      } ${hasViolation ? 'bg-red-50 ring-1 ring-inset ring-risk-critical' : ''} ${
-                        preview ? 'bg-violet-50 ring-1 ring-inset ring-violet-400' : ''
-                      }`}
-                      title={
-                        preview
-                          ? `AI เสนอเวร ${preview.shift_type_code} (คลิกเพื่อดูเหตุผล)`
-                          : assignment
-                            ? `${assignment.shiftType.name}${editable ? ' (คลิกเพื่อลบ)' : ''}`
-                            : undefined
-                      }
-                    >
-                      {preview ? (
-                        <span
-                          className="inline-block w-8 rounded border-2 border-dashed border-violet-600 bg-white text-xs font-medium text-violet-700"
-                        >
-                          {preview.shift_type_code}
-                        </span>
-                      ) : (
-                        assignment && (
-                          <span
-                            className="inline-block w-8 rounded text-xs font-medium text-white"
-                            style={{ backgroundColor: SHIFT_COLORS[assignment.shiftType.code] ?? '#059669' }}
-                          >
-                            {assignment.shiftType.code}
-                          </span>
-                        )
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+      {openCell && (
+        <Popover
+          key={`${openCell.person.id}${openCell.date}`}
+          anchor={openCell.anchor}
+          label={openCell.mode === 'edit' ? 'กำหนดเวร' : 'รายละเอียดเวร'}
+          onClose={closeCell}
+        >
+          {openCell.mode === 'card' && openAssignment ? (
+            <ShiftCard
+              person={openCell.person}
+              date={openCell.date}
+              shift={openAssignment.shiftType}
+              wardName={schedule.ward?.name}
+              onClose={closeCell}
+              onEdit={editable ? () => setOpenCell({ ...openCell, mode: 'edit' }) : undefined}
+              onDelete={
+                editable
+                  ? async () => {
+                      closeCell();
+                      setActionError(await saveDays(openCell.person.id, [openCell.date], null));
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <ShiftEditor
+              person={openCell.person}
+              date={openCell.date}
+              current={openAssignment?.shiftType}
+              shiftTypes={shiftTypes}
+              occupied={new Set(schedule.assignments.filter((a) => a.userId === openCell.person.id).map((a) => a.date.slice(0, 10)))}
+              onSave={(dates, shiftTypeId) => saveDays(openCell.person.id, dates, shiftTypeId)}
+              onClose={closeCell}
+            />
+          )}
+        </Popover>
+      )}
 
       {/* FR-A08: สรุปจำนวนเวร/ชั่วโมงต่อบุคคล */}
       <Card className="mt-4 overflow-x-auto p-0">
@@ -631,7 +635,7 @@ export default function ScheduleDetailPage() {
               <th className="px-4 py-2">ชั่วโมงรวม</th>
               {shiftTypes.map((s) => (
                 <th key={s.id} className="px-4 py-2">
-                  {s.code}
+                  {s.name}
                 </th>
               ))}
             </tr>
@@ -640,7 +644,7 @@ export default function ScheduleDetailPage() {
             {schedule.summary.map((row) => (
               <tr key={row.userId} className="border-b border-gray-100">
                 <td className="px-4 py-2">
-                  {row.fullName} <span className="text-xs text-gray-400">({row.employeeCode})</span>
+                  {row.fullName} <span className="text-xs text-ink-muted">({row.employeeCode})</span>
                 </td>
                 <td className="px-4 py-2">{row.totalShifts}</td>
                 <td className="px-4 py-2">{row.totalHours.toFixed(1)}</td>

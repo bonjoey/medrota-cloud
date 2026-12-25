@@ -163,7 +163,7 @@ export default function UsersPage() {
     <div>
       <PageHeader
         title="ผู้ใช้งาน"
-        description="จัดการบัญชีผู้ใช้ กำหนดบทบาทและสังกัดหอผู้ป่วย (FR-A01, FR-A02)"
+        description="จัดการบัญชีผู้ใช้ กำหนดบทบาทและสังกัดหอผู้ป่วย"
         actions={canEdit ? <Button onClick={openCreate}>+ เพิ่มผู้ใช้</Button> : undefined}
       />
 
@@ -200,7 +200,7 @@ export default function UsersPage() {
                   </td>
                   {canEdit && (
                     <td className="px-4 py-3 text-right">
-                      <button onClick={() => openEdit(u)} className="mr-3 text-shift-afternoon hover:underline">
+                      <button onClick={() => openEdit(u)} className="mr-3 text-brand hover:underline">
                         แก้ไข
                       </button>
                       <button

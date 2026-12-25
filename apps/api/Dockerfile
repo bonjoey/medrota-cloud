@@ -26,6 +26,8 @@ WORKDIR /app
 RUN apk add --no-cache openssl
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/dist ./dist
+# ฟอนต์ไทยที่ฝังในรายงาน PDF
+COPY --from=build /app/assets ./assets
 COPY --from=build /app/dist-seed ./dist-seed
 COPY --from=build /app/dist-demo ./dist-demo
 COPY --from=build /app/node_modules ./node_modules

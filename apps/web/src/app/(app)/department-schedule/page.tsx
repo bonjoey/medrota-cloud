@@ -1,132 +1,113 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { ApiError, nursePortalApi, type DepartmentScheduleResponse } from '@/lib/api-client';
-import { Alert, Card, EmptyState, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ApiError, nursePortalApi, type DepartmentScheduleResponse, type ShiftType } from '@/lib/api-client';
+import { sortShiftTypes } from '@/lib/shift-style';
+import { Alert, EmptyState, Spinner } from '@/components/ui';
+import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterView } from '@/components/roster-grid';
+import { Popover, ShiftCard } from '@/components/shift-popover';
 
-const SHIFT_COLORS: Record<string, string> = { M: '#F59E0B', A: '#3B82F6', N: '#4C1D95' };
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
-const THAI_WEEKDAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const parse = (key: string) => {
+  const [year, month] = key.split('-').map(Number);
+  return { year, month };
+};
 
-function pad2(n: number) {
-  return String(n).padStart(2, '0');
-}
-
-/** FR-U01: มุมมองตารางเวรของหน่วยงาน (หอผู้ป่วยของตนเอง) — เห็นเฉพาะที่ประกาศใช้แล้ว ทุกคนในหอดูได้ */
+/** FR-U01: ตารางเวรของหอผู้ป่วยตนเองที่ประกาศใช้แล้ว ทุกคนในหอดูได้ */
 export default function DepartmentSchedulePage() {
-  const now = useMemo(() => new Date(), []);
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [year, setYear] = useState(now.getFullYear());
+  const [{ year, month }, setPeriod] = useState(() => parse(todayKey()));
+  const [view, setView] = useState<RosterView>('month');
+  const [weekIndex, setWeekIndex] = useState(0);
+  const [shiftFilter, setShiftFilter] = useState('');
   const [data, setData] = useState<DepartmentScheduleResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ person: RosterPerson; date: string; anchor: DOMRect } | null>(null);
+  const close = useCallback(() => setOpen(null), []);
 
+  const weeks = useMemo(() => weeksOfMonth(year, month), [year, month]);
   useEffect(() => {
-    setLoading(true);
+    let current = true;
+    setData(null);
     setError(null);
     nursePortalApi
       .departmentSchedule(month, year)
-      .then(setData)
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ'))
-      .finally(() => setLoading(false));
+      .then((d) => current && setData(d))
+      .catch((err) => current && setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ'));
+    return () => {
+      current = false;
+    };
   }, [month, year]);
 
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const dateStrings = Array.from({ length: daysInMonth }, (_, i) => `${year}-${pad2(month)}-${pad2(i + 1)}`);
-
-  const people = useMemo(() => {
-    const map = new Map<string, { id: string; fullName: string; employeeCode: string }>();
-    data?.assignments.forEach((a) => map.set(a.userId, a.user));
-    return Array.from(map.values()).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const { people, cells, shiftTypes } = useMemo(() => {
+    const persons = new Map<string, RosterPerson>();
+    const map = new Map<string, ShiftType>();
+    const types = new Map<string, ShiftType>();
+    data?.assignments.forEach((a) => {
+      persons.set(a.userId, { id: a.userId, name: a.user.fullName, sub: a.user.employeeCode });
+      map.set(`${a.userId}_${a.date.slice(0, 10)}`, a.shiftType);
+      types.set(a.shiftType.id, a.shiftType);
+    });
+    return {
+      people: [...persons.values()].sort((a, b) => a.name.localeCompare(b.name, 'th')),
+      cells: map,
+      shiftTypes: sortShiftTypes([...types.values()]),
+    };
   }, [data]);
 
-  const assignmentMap = useMemo(() => {
-    const map = new Map<string, DepartmentScheduleResponse['assignments'][number]>();
-    data?.assignments.forEach((a) => map.set(`${a.userId}_${a.date.slice(0, 10)}`, a));
-    return map;
-  }, [data]);
+  function move(step: 1 | -1) {
+    if (view === 'week' && weeks[weekIndex + step]) {
+      setWeekIndex(weekIndex + step);
+      return;
+    }
+    const d = new Date(year, month - 1 + step, 1);
+    const target = { year: d.getFullYear(), month: d.getMonth() + 1 };
+    setPeriod(target);
+    setWeekIndex(step === 1 ? 0 : weeksOfMonth(target.year, target.month).length - 1);
+  }
+  function goToday() {
+    const now = parse(todayKey());
+    setPeriod(now);
+    setWeekIndex(weeksOfMonth(now.year, now.month).findIndex((w) => w.includes(todayKey())));
+  }
+  const openShift = open && cells.get(`${open.person.id}_${open.date}`);
 
   return (
     <div>
-      <PageHeader title="ตารางเวรหน่วยงาน" description="ตารางเวรของหอผู้ป่วยตนเองที่ประกาศใช้แล้ว (FR-U01)" />
-
-      <div className="mb-4 flex gap-2">
-        <select className={`${inputClass} max-w-[160px]`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-          {THAI_MONTHS.map((m, i) => (
-            <option key={m} value={i + 1}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          className={`${inputClass} max-w-[120px]`}
-          value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-        />
-      </div>
-
+      <RosterToolbar
+        title="ตารางเวรหน่วยงาน"
+        month={month}
+        year={year}
+        view={view}
+        onView={setView}
+        onToday={goToday}
+        onPrev={() => move(-1)}
+        onNext={() => move(1)}
+        shiftTypes={shiftTypes}
+        shiftFilter={shiftFilter}
+        onShiftFilter={setShiftFilter}
+      />
       {error && <Alert kind="error">{error}</Alert>}
-
-      {loading ? (
-        <Spinner />
-      ) : !data?.schedule ? (
-        <EmptyState label="ยังไม่มีตารางเวรที่ประกาศใช้สำหรับเดือนนี้" />
-      ) : (
-        <Card className="overflow-x-auto p-0">
-          <table className="border-collapse text-sm">
-            <thead>
-              <tr>
-                <th className="sticky left-0 z-10 min-w-[160px] border-b border-r border-gray-200 bg-white px-3 py-2 text-left">
-                  บุคลากร
-                </th>
-                {dateStrings.map((d, i) => {
-                  const weekday = new Date(year, month - 1, i + 1).getDay();
-                  return (
-                    <th
-                      key={d}
-                      className={`min-w-[40px] border-b border-gray-200 px-1 py-2 text-center font-normal ${
-                        weekday === 0 || weekday === 6 ? 'bg-gray-50' : ''
-                      }`}
-                    >
-                      <div>{i + 1}</div>
-                      <div className="text-xs text-gray-400">{THAI_WEEKDAYS[weekday]}</div>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {people.map((person) => (
-                <tr key={person.id}>
-                  <td className="sticky left-0 z-10 border-b border-r border-gray-200 bg-white px-3 py-2">
-                    <div className="font-medium">{person.fullName}</div>
-                    <div className="text-xs text-gray-400">{person.employeeCode}</div>
-                  </td>
-                  {dateStrings.map((d) => {
-                    const a = assignmentMap.get(`${person.id}_${d}`);
-                    return (
-                      <td key={d} className="border-b border-gray-100 p-1 text-center">
-                        {a && (
-                          <span
-                            className="inline-block w-8 rounded text-xs font-medium text-white"
-                            style={{ backgroundColor: SHIFT_COLORS[a.shiftType.code] ?? '#059669' }}
-                            title={a.shiftType.name}
-                          >
-                            {a.shiftType.code}
-                          </span>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+      {!data && !error && <Spinner />}
+      {data && !data.schedule && <EmptyState label="ยังไม่ประกาศตารางเวรของเดือนนี้" />}
+      {data?.schedule && (
+        <>
+          <RosterGrid
+            people={people}
+            days={view === 'week' ? (weeks[weekIndex] ?? []) : weeks.flat()}
+            view={view}
+            shiftFilter={shiftFilter}
+            emptyLabel="ไม่มีเวรในเดือนนี้"
+            cellOf={(id, date) => ({ shift: cells.get(`${id}_${date}`), off: true })}
+            onCellClick={(person, date, anchor) => cells.has(`${person.id}_${date}`) && setOpen({ person, date, anchor })}
+          />
+          <div className="mt-4">
+            <ShiftLegend shiftTypes={shiftTypes} showLeave={false} />
+          </div>
+        </>
+      )}
+      {open && openShift && (
+        <Popover key={`${open.person.id}${open.date}`} anchor={open.anchor} label="รายละเอียดเวร" onClose={close}>
+          <ShiftCard person={open.person} date={open.date} shift={openShift} onClose={close} />
+        </Popover>
       )}
     </div>
   );

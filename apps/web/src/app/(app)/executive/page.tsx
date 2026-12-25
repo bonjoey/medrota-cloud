@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ChartPieIcon } from '@heroicons/react/24/outline';
 import { ApiError, executiveApi, type ExecutiveDashboard } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { canManagePayroll } from '@/lib/roles';
@@ -34,7 +35,7 @@ export default function ExecutivePage() {
   const peak = Math.max(...(data?.trend.map((m) => m.otCost ?? 0) ?? []), 1);
   return (
     <div className="space-y-4">
-      <PageHeader title="ภาพรวมผู้บริหาร" actions={<PeriodPicker value={period} onChange={setPeriod} />} />
+      <PageHeader title="ภาพรวมผู้บริหาร" icon={ChartPieIcon} actions={<PeriodPicker value={period} onChange={setPeriod} />} />
       {error && <Alert>{error}</Alert>}
       {!data && !error && <Spinner />}
       {data && t && (

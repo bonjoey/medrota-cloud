@@ -1,8 +1,11 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Workbook } from 'exceljs';
-import PDFDocument from 'pdfkit';
 import { PrismaService } from '../prisma/prisma.service';
+import { PositionLevel } from '@prisma/client';
 import { computeShiftHours } from '../common/utils/shift-time.util';
+import { SHIFT_KINDS, SHIFT_LETTERS, ShiftKind, shiftKindOf } from '../common/utils/shift-kind.util';
+import { dateFromKey, dateKeyOf, monthRange, shiftDateKey } from '../common/utils/zoned-time.util';
+import { PdfColumn, PdfReport } from './pdf-table';
 
 interface ActorContext {
   userId: string;
@@ -14,7 +17,9 @@ interface ActorContext {
 interface ReportRow {
   employeeCode: string;
   fullName: string;
+  positionLevel: PositionLevel;
   byDate: Record<string, string>; // "YYYY-MM-DD" -> shiftTypeCode
+  kindByDate: Record<string, ShiftKind>;
   totalShifts: number;
   totalHours: number;
 }
@@ -44,7 +49,7 @@ const THAI_MONTHS = [
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async loadReportData(scheduleId: string, actor: ActorContext) {
+  private async loadReportData(scheduleId: string, actor: ActorContext, position?: PositionLevel) {
     const schedule = await this.prisma.schedule.findFirst({
       where: { id: scheduleId, hospitalId: actor.hospitalId },
       include: { ward: { include: { hospital: true } } },
@@ -55,9 +60,9 @@ export class ReportsService {
     }
 
     const assignments = await this.prisma.scheduleAssignment.findMany({
-      where: { scheduleId },
+      where: { scheduleId, ...(position ? { user: { positionLevel: position } } : {}) },
       include: {
-        user: { select: { fullName: true, employeeCode: true } },
+        user: { select: { fullName: true, employeeCode: true, positionLevel: true } },
         shiftType: true,
       },
       orderBy: [{ user: { fullName: 'asc' } }, { date: 'asc' }],
@@ -76,7 +81,9 @@ export class ReportsService {
         rowsByUser.set(key, {
           employeeCode: a.user.employeeCode,
           fullName: a.user.fullName,
+          positionLevel: a.user.positionLevel,
           byDate: {},
+          kindByDate: {},
           totalShifts: 0,
           totalHours: 0,
         });
@@ -84,6 +91,7 @@ export class ReportsService {
       const row = rowsByUser.get(key)!;
       const dateKey = a.date.toISOString().slice(0, 10);
       row.byDate[dateKey] = a.shiftType.code;
+      row.kindByDate[dateKey] = shiftKindOf(a.shiftType.startTime);
       row.totalShifts += 1;
       row.totalHours += computeShiftHours(a.shiftType.startTime, a.shiftType.endTime, a.shiftType.crossesMidnight);
     }
@@ -117,7 +125,7 @@ export class ReportsService {
       col.width = idx < 2 ? 20 : 6;
     });
 
-    const title = `ตารางเวร Ward ${schedule.ward.name} เดือน ${THAI_MONTHS[schedule.month - 1]} ${schedule.year}`;
+    const title = `ตารางเวร Ward ${schedule.ward.name} เดือน ${THAI_MONTHS[schedule.month - 1]} ${schedule.year + 543}`;
     sheet.insertRow(1, [title]);
     sheet.mergeCells(1, 1, 1, header.length);
     sheet.getRow(1).font = { bold: true, size: 14 };
@@ -126,77 +134,139 @@ export class ReportsService {
     return Buffer.from(arrayBuffer);
   }
 
-  async generatePdf(scheduleId: string, actor: ActorContext): Promise<Buffer> {
-    const { schedule, dateKeys, rows } = await this.loadReportData(scheduleId, actor);
-
-    return new Promise<Buffer>((resolve, reject) => {
-      const doc = new PDFDocument({ layout: 'landscape', size: 'A4', margin: 24 });
-      const chunks: Buffer[] = [];
-      doc.on('data', (chunk) => chunks.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
-
-      doc
-        .fontSize(14)
-        .text(
-          `ตารางเวร Ward ${schedule.ward.name} — เดือน ${THAI_MONTHS[schedule.month - 1]} ${schedule.year}`,
-          { align: 'center' },
-        );
-      doc.moveDown(0.5);
-
-      const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
-      const nameColWidth = 70;
-      const codeColWidth = 55;
-      const totalsColWidth = 40;
-      const dayColWidth =
-        (pageWidth - nameColWidth - codeColWidth - totalsColWidth * 2) / Math.max(dateKeys.length, 1);
-
-      const startX = doc.page.margins.left;
-      let y = doc.y;
-      const rowHeight = 14;
-
-      const drawRow = (cells: string[], widths: number[], bold = false) => {
-        let x = startX;
-        doc.fontSize(6).font(bold ? 'Helvetica-Bold' : 'Helvetica');
-        cells.forEach((text, i) => {
-          doc.text(text, x, y, { width: widths[i], align: 'center', height: rowHeight });
-          x += widths[i];
-        });
-        y += rowHeight;
-      };
-
-      const widths = [
-        codeColWidth,
-        nameColWidth,
-        ...dateKeys.map(() => dayColWidth),
-        totalsColWidth,
-        totalsColWidth,
-      ];
-      drawRow(
-        ['รหัส', 'ชื่อ-สกุล', ...dateKeys.map((d) => d.slice(8, 10)), 'เวร', 'ชม.'],
-        widths,
-        true,
-      );
-
-      for (const row of rows) {
-        if (y > doc.page.height - doc.page.margins.bottom - rowHeight) {
-          doc.addPage({ layout: 'landscape', size: 'A4', margin: 24 });
-          y = doc.page.margins.top;
-        }
-        drawRow(
-          [
-            row.employeeCode,
-            row.fullName,
-            ...dateKeys.map((d) => row.byDate[d] ?? '-'),
-            String(row.totalShifts),
-            String(Math.round(row.totalHours * 100) / 100),
-          ],
-          widths,
-        );
-      }
-
-      doc.end();
+  /** รายงานผลการปฏิบัติงานขึ้นเวร: อักษรย่อ ช/บ/ด, O = วันหยุด และจำนวนคนต่อวันแยกเวร */
+  async generatePdf(scheduleId: string, actor: ActorContext, position?: PositionLevel): Promise<Buffer> {
+    const { schedule, dateKeys, rows } = await this.loadReportData(scheduleId, actor, position);
+    const overtime = await this.prisma.overtimeRecord.findMany({
+      where: { period: { hospitalId: actor.hospitalId, year: schedule.year, month: schedule.month, lastCalculatedAt: { not: null } } },
+      select: { otHours: true, user: { select: { employeeCode: true } } },
     });
+    const otHours = new Map(overtime.map((r) => [r.user.employeeCode, Number(r.otHours)]));
+
+    const pdf = new PdfReport();
+    pdf.line('รายงานตารางการขึ้นปฏิบัติงาน', { size: 13, bold: true });
+    pdf.line(`${schedule.ward.name} ${schedule.ward.hospital.name}`);
+    pdf.line(`ประจำเดือน ${THAI_MONTHS[schedule.month - 1]} พ.ศ. ${schedule.year + 543}`, { gap: 6 });
+    if (schedule.status !== 'PUBLISHED') pdf.line('ฉบับร่าง ยังไม่ประกาศใช้', { size: 9, bold: true });
+
+    const days = await this.dayColumns(dateKeys, actor.hospitalId, pdf.width - 22 - 30 - 112 - 5 * 26);
+    const columns: PdfColumn[] = [
+      { label: 'ลำดับ', width: 22 },
+      { label: 'ระดับ', width: 30 },
+      { label: 'ชื่อ-สกุล', width: 112, align: 'left' },
+      ...days,
+      ...['หยุด', 'ช', 'บ', 'ด', 'OT (ชม.)'].map((label) => ({ label, width: 26 })),
+    ];
+    const countKind = (row: ReportRow, kind: ShiftKind) => Object.values(row.kindByDate).filter((k) => k === kind).length;
+    pdf.table(
+      columns,
+      rows.map((row, i) => [
+        String(i + 1),
+        row.positionLevel,
+        row.fullName,
+        ...dateKeys.map((d) => (row.kindByDate[d] ? SHIFT_LETTERS[row.kindByDate[d]] : 'O')),
+        String(dateKeys.length - row.totalShifts),
+        ...SHIFT_KINDS.map((k) => String(countKind(row, k))),
+        otHours.has(row.employeeCode) ? String(otHours.get(row.employeeCode)) : '-',
+      ]),
+      SHIFT_KINDS.map((kind) => [
+        '',
+        '',
+        `จำนวนคนเวร ${SHIFT_LETTERS[kind]}`,
+        ...dateKeys.map((d) => String(rows.filter((r) => r.kindByDate[d] === kind).length)),
+        '',
+        ...SHIFT_KINDS.map((k) => (k === kind ? String(rows.reduce((sum, r) => sum + countKind(r, k), 0)) : '')),
+        '',
+      ]),
+    );
+    pdf.line('ช = เช้า   บ = บ่าย   ด = ดึก   O = วันหยุด   OT เป็น - หมายถึงยังไม่ได้คำนวณ OT ของเดือนนี้', { size: 8, align: 'left' });
+    pdf.signatures(['หัวหน้าหอผู้ป่วย', 'หัวหน้ากลุ่มงาน', 'หัวหน้าพยาบาล']);
+    return pdf.finish();
+  }
+
+  /** หลักฐานการเบิกเงินล่วงเวลา: ชั่วโมง OT รายวันจากผลคำนวณเดือนนั้น */
+  async overtimeClaimPdf(q: { month: number; year: number; wardId?: string; position?: PositionLevel }, actor: ActorContext) {
+    const wardId = actor.role === 'HEAD_NURSE' ? actor.wardId : q.wardId;
+    if (!wardId) throw new BadRequestException('กรุณาเลือกหอผู้ป่วย');
+    const [ward, period] = await Promise.all([
+      this.prisma.ward.findFirst({ where: { id: wardId, hospitalId: actor.hospitalId }, include: { hospital: true } }),
+      this.prisma.overtimePeriod.findUnique({
+        where: { hospitalId_year_month: { hospitalId: actor.hospitalId, year: q.year, month: q.month } },
+      }),
+    ]);
+    if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วย');
+    if (!period?.lastCalculatedAt) throw new NotFoundException('ยังไม่ได้คำนวณ OT ของเดือนนี้');
+    const records = await this.prisma.overtimeRecord.findMany({
+      where: { periodId: period.id, wardId, otHours: { gt: 0 }, ...(q.position ? { positionLevel: q.position } : {}) },
+      include: { user: { select: { fullName: true } }, lines: { select: { workDate: true, otMinutes: true } } },
+      orderBy: { user: { fullName: 'asc' } },
+    });
+
+    const range = monthRange(q.year, q.month);
+    const dateKeys: string[] = [];
+    for (let d = range.first; d < range.next; d = shiftDateKey(d, 1)) dateKeys.push(d);
+    const money = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const hours = (v: number) => String(Math.round(v * 100) / 100);
+
+    const pdf = new PdfReport();
+    pdf.line('หลักฐานการเบิกเงินค่าปฏิบัติงานล่วงเวลา', { size: 13, bold: true });
+    pdf.line(`${ward.name} ${ward.hospital.name}`);
+    pdf.line(`ประจำเดือน ${THAI_MONTHS[q.month - 1]} พ.ศ. ${q.year + 543}`, { gap: 6 });
+    if (period.status !== 'CLOSED') pdf.line('ฉบับร่าง ยังไม่ปิดรอบ ตัวเลขอาจเปลี่ยนได้', { size: 9, bold: true });
+    const days = await this.dayColumns(dateKeys, actor.hospitalId, pdf.width - 22 - 28 - 104 - 38 - 32 - 54 - 74);
+    pdf.table(
+      [
+        { label: 'ลำดับ', width: 22 },
+        { label: 'ชื่อ-สกุล', width: 104, align: 'left' },
+        { label: 'ระดับ', width: 28 },
+        { label: 'บาท/ชม.', width: 38, align: 'right' },
+        ...days,
+        { label: 'รวม ชม.', width: 32, align: 'right' },
+        { label: 'เงิน (บาท)', width: 54, align: 'right' },
+        { label: 'ลายมือชื่อผู้รับเงิน', width: 74 },
+      ],
+      records.map((r, i) => [
+        String(i + 1),
+        r.user.fullName,
+        r.positionLevel,
+        money.format(Number(r.hourlyRate)),
+        ...dateKeys.map((d) => {
+          const minutes = r.lines.filter((l) => dateKeyOf(l.workDate) === d).reduce((sum, l) => sum + l.otMinutes, 0);
+          return minutes ? hours(minutes / 60) : '';
+        }),
+        hours(Number(r.otHours)),
+        money.format(Number(r.otAmount)),
+        '',
+      ]),
+      [
+        [
+          '',
+          'รวมทั้งสิ้น',
+          '',
+          '',
+          ...dateKeys.map(() => ''),
+          hours(records.reduce((sum, r) => sum + Number(r.otHours), 0)),
+          money.format(records.reduce((sum, r) => sum + Math.round(Number(r.otAmount) * 100), 0) / 100),
+          '',
+        ],
+      ],
+    );
+    pdf.line('ช่องรายวันเป็นจำนวนชั่วโมง OT  จำนวนเงินคิดตามตัวคูณของแต่ละเวร และไม่รวมรายการปรับปรุงย้อนหลัง', { size: 8, align: 'left' });
+    pdf.signatures(['ผู้จัดทำ', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าพยาบาล', 'เจ้าหน้าที่การเงิน']);
+    return pdf.finish();
+  }
+
+  /** คอลัมน์วันที่ 1-31 แรเงาเสาร์ อาทิตย์ และวันหยุดราชการ */
+  private async dayColumns(dateKeys: string[], hospitalId: string, width: number): Promise<PdfColumn[]> {
+    const holidays = await this.prisma.publicHoliday.findMany({
+      where: { hospitalId, date: { gte: dateFromKey(dateKeys[0]), lte: dateFromKey(dateKeys[dateKeys.length - 1]) } },
+    });
+    const off = new Set(holidays.map((h) => dateKeyOf(h.date)));
+    return dateKeys.map((d) => ({
+      label: String(Number(d.slice(8))),
+      width: width / dateKeys.length,
+      shaded: off.has(d) || [0, 6].includes(dateFromKey(d).getUTCDay()),
+    }));
   }
 
   // ---------------------------------------------------------------------------

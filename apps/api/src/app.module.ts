@@ -23,6 +23,7 @@ import { HolidaysModule } from './holidays/holidays.module';
 import { ForecastModule } from './forecast/forecast.module';
 import { FatigueModule } from './fatigue/fatigue.module';
 import { ExecutiveModule } from './executive/executive.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 
@@ -51,6 +52,7 @@ import { RolesGuard } from './common/guards/roles.guard';
     ForecastModule,
     FatigueModule,
     ExecutiveModule,
+    DashboardModule,
   ],
   providers: [
     // ลำดับสำคัญ: JwtAuthGuard ต้องรันก่อน RolesGuard เสมอ (ต้องมี req.user ก่อนจึงเช็ค role ได้)

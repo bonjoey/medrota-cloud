@@ -51,9 +51,9 @@ function ChangePasswordInner() {
   if (authLoading || !user) return null;
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
-      <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-sm">
-        <h1 className="text-lg font-semibold">เปลี่ยนรหัสผ่าน</h1>
+    <main className="flex min-h-screen items-center justify-center bg-brand-mist px-4">
+      <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-4 rounded-[20px] bg-white p-6 shadow">
+        <h1 className="text-2xl font-bold text-brand">เปลี่ยนรหัสผ่าน</h1>
         {forced ? (
           <Alert kind="info">บัญชีนี้ต้องเปลี่ยนรหัสผ่านก่อนใช้งานต่อ (บัญชีใหม่ / ถูกรีเซ็ตโดยผู้ดูแล)</Alert>
         ) : (
@@ -65,7 +65,7 @@ function ChangePasswordInner() {
           <input
             type="password"
             required
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-base"
+            className="w-full rounded-[10px] border border-[#D9D9D9] px-3 py-2 text-base focus:border-brand focus:outline-none"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
           />
@@ -77,7 +77,7 @@ function ChangePasswordInner() {
             type="password"
             required
             minLength={8}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-base"
+            className="w-full rounded-[10px] border border-[#D9D9D9] px-3 py-2 text-base focus:border-brand focus:outline-none"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
           />
@@ -90,7 +90,7 @@ function ChangePasswordInner() {
             type="password"
             required
             minLength={8}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-base"
+            className="w-full rounded-[10px] border border-[#D9D9D9] px-3 py-2 text-base focus:border-brand focus:outline-none"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
           />
@@ -101,7 +101,7 @@ function ChangePasswordInner() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-md bg-shift-night px-3 py-2 text-base font-medium text-white disabled:opacity-50"
+          className="w-full rounded-[10px] bg-brand px-3 py-2 text-base font-medium text-white disabled:opacity-50"
         >
           {submitting ? 'กำลังบันทึก...' : 'บันทึกรหัสผ่านใหม่'}
         </button>

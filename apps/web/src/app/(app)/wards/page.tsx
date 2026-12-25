@@ -109,7 +109,7 @@ export default function WardsPage() {
     <div>
       <PageHeader
         title="หอผู้ป่วย"
-        description="หน่วยพื้นฐานของการจัดตารางเวร แต่ละหอมีกฎและเจ้าหน้าที่ของตนเอง (FR-A04)"
+        description="หน่วยพื้นฐานของการจัดตารางเวร แต่ละหอมีกฎและเจ้าหน้าที่ของตนเอง"
         actions={<Button onClick={openCreate}>+ เพิ่มหอผู้ป่วย</Button>}
       />
 
@@ -141,7 +141,7 @@ export default function WardsPage() {
                   <td className="px-4 py-3">{departments.find((d) => d.id === w.departmentId)?.name ?? '—'}</td>
                   <td className="px-4 py-3">{w.building ?? '—'}</td>
                   <td className="px-4 py-3 text-right">
-                    <button onClick={() => openEdit(w)} className="mr-3 text-shift-afternoon hover:underline">
+                    <button onClick={() => openEdit(w)} className="mr-3 text-brand hover:underline">
                       แก้ไข
                     </button>
                     <button onClick={() => handleDelete(w)} className="text-risk-critical hover:underline">

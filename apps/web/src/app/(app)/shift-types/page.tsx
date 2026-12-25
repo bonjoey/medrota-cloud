@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { ApiError, shiftTypesApi, type ShiftType } from '@/lib/api-client';
-import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { ShiftChip } from '@/components/shift-chip';
+import { Alert, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 interface FormState {
   code: string;
@@ -22,11 +23,6 @@ const emptyForm: FormState = {
   compensationRate: '1.0',
 };
 
-const SHIFT_COLORS: Record<string, string> = {
-  M: '#F59E0B',
-  A: '#3B82F6',
-  N: '#4C1D95',
-};
 
 /** FR-A06: จัดการประเภทเวร + อัตราค่าตอบแทน */
 export default function ShiftTypesPage() {
@@ -118,7 +114,7 @@ export default function ShiftTypesPage() {
     <div>
       <PageHeader
         title="ประเภทเวร"
-        description="กำหนดช่วงเวลาเวรและอัตราค่าตอบแทนของแต่ละประเภท (FR-A06)"
+        description="กำหนดช่วงเวลาเวรและอัตราค่าตอบแทนของแต่ละประเภท"
         actions={<Button onClick={openCreate}>+ เพิ่มประเภทเวร</Button>}
       />
 
@@ -143,7 +139,7 @@ export default function ShiftTypesPage() {
               {shiftTypes.map((s) => (
                 <tr key={s.id} className="border-b border-gray-100">
                   <td className="px-4 py-3">
-                    <Badge color={SHIFT_COLORS[s.code] ?? '#059669'}>{s.code}</Badge>
+                    <ShiftChip shift={s}>{s.code}</ShiftChip>
                   </td>
                   <td className="px-4 py-3">{s.name}</td>
                   <td className="px-4 py-3">
@@ -152,7 +148,7 @@ export default function ShiftTypesPage() {
                   <td className="px-4 py-3">{s.crossesMidnight ? 'ใช่' : 'ไม่ใช่'}</td>
                   <td className="px-4 py-3">×{s.compensationRate}</td>
                   <td className="px-4 py-3 text-right">
-                    <button onClick={() => openEdit(s)} className="mr-3 text-shift-afternoon hover:underline">
+                    <button onClick={() => openEdit(s)} className="mr-3 text-brand hover:underline">
                       แก้ไข
                     </button>
                     <button onClick={() => handleDelete(s)} className="text-risk-critical hover:underline">

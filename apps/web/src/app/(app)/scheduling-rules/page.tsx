@@ -166,7 +166,7 @@ export default function SchedulingRulesPage() {
     <div>
       <PageHeader
         title="กฎการจัดเวร"
-        description="Hard Constraint บังคับเสมอ, Soft Constraint ให้คะแนนน้ำหนัก — ใช้โดย AI Solver และระบบตรวจความขัดแย้ง (FR-A07, FR-A10)"
+        description="Hard Constraint บังคับเสมอ, Soft Constraint ให้คะแนนน้ำหนัก — ใช้โดย AI Solver และระบบตรวจความขัดแย้ง"
         actions={<Button onClick={openCreate}>+ เพิ่มกฎ</Button>}
       />
 
@@ -202,7 +202,7 @@ export default function SchedulingRulesPage() {
                   <td className="px-4 py-3">{r.weight ?? '—'}</td>
                   <td className="px-4 py-3">
                     <Badge color={r.isActive ? '#16A34A' : '#9CA3AF'}>{r.isActive ? 'ใช้งาน' : 'ปิด'}</Badge>
-                    {r.calibratedAt && <span className="ml-1 text-xs text-gray-400">(สอบเทียบแล้ว)</span>}
+                    {r.calibratedAt && <span className="ml-1 text-xs text-ink-muted">(สอบเทียบแล้ว)</span>}
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     {!r.calibratedAt && (
@@ -210,7 +210,7 @@ export default function SchedulingRulesPage() {
                         ยืนยันสอบเทียบ
                       </button>
                     )}
-                    <button onClick={() => openEdit(r)} className="mr-3 text-shift-afternoon hover:underline">
+                    <button onClick={() => openEdit(r)} className="mr-3 text-brand hover:underline">
                       แก้ไข
                     </button>
                     <button onClick={() => handleDelete(r)} className="text-risk-critical hover:underline">

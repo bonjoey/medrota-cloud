@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { ChartPieIcon } from '@heroicons/react/24/outline';
 import {
   ApiError,
   overtimeApi,
@@ -9,12 +10,10 @@ import {
   type ManpowerRow,
   type ShiftSwapHistoryReport,
 } from '@/lib/api-client';
-import { Alert, Card, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { THAI_MONTHS } from '@/lib/overtime-format';
+import { PeriodPicker } from '@/components/period-picker';
+import { Alert, Card, PageHeader, Spinner } from '@/components/ui';
 
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
 
 const LEAVE_TYPE_LABELS: Record<string, string> = {
   SICK: 'ลาป่วย',
@@ -66,22 +65,11 @@ export default function ReportsPage() {
 
   return (
     <div>
-      <PageHeader title="รายงาน" description="กำลังคนเทียบแผนกับจริง การแลกเวร และการลาหยุด" />
+      <PageHeader title="รายงาน/กำลังคน แลกเวร และการลา"
+        icon={ChartPieIcon} description="กำลังคนเทียบแผนกับจริง การแลกเวร และการลาหยุด" />
 
       <div className="mb-4 flex gap-2">
-        <select className={`${inputClass} max-w-[160px]`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-          {THAI_MONTHS.map((m, i) => (
-            <option key={m} value={i + 1}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          className={`${inputClass} max-w-[120px]`}
-          value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-        />
+        <PeriodPicker value={{ month, year }} onChange={(p) => { setMonth(p.month); setYear(p.year); }} />
       </div>
 
       {error && <Alert kind="error">{error}</Alert>}
@@ -92,7 +80,7 @@ export default function ReportsPage() {
         <div className="space-y-8">
           <section>
             <h2 className="mb-3 text-base font-semibold">
-              กำลังคนตามแผนเทียบกับที่ขึ้นเวรจริง — {THAI_MONTHS[month - 1]} {year}
+              กำลังคนตามแผนเทียบกับที่ขึ้นเวรจริง — {THAI_MONTHS[month - 1]} {year + 543}
             </h2>
             {!manpower || manpower.rows.length === 0 ? (
               <p className="text-sm text-gray-500">ยังไม่มีข้อมูล ต้องคำนวณ OT ของเดือนนี้ก่อน</p>
@@ -133,13 +121,13 @@ export default function ReportsPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 text-base font-semibold">ประวัติการแลกเวร — {THAI_MONTHS[month - 1]} {year}</h2>
+            <h2 className="mb-3 text-base font-semibold">ประวัติการแลกเวร — {THAI_MONTHS[month - 1]} {year + 543}</h2>
             {!swapReport || swapReport.total === 0 ? (
-              <p className="text-sm text-gray-400">ไม่มีคำขอแลกเวรในเดือนนี้</p>
+              <p className="text-sm text-ink-muted">ไม่มีคำขอแลกเวรในเดือนนี้</p>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <Card>
-                  <p className="text-xs text-gray-400">คำขอแลกเวรทั้งหมด</p>
+                  <p className="text-xs text-ink-muted">คำขอแลกเวรทั้งหมด</p>
                   <p className="text-2xl font-semibold">{swapReport.total}</p>
                   <div className="mt-2 space-y-1 text-xs text-gray-500">
                     {Object.entries(swapReport.byStatus).map(([status, count]) => (
@@ -151,7 +139,7 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-gray-400">แยกตาม Ward</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตาม Ward</p>
                   <div className="space-y-1 text-sm">
                     {swapReport.byWard.map((w) => (
                       <div key={w.wardName} className="flex justify-between">
@@ -162,7 +150,7 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-gray-400">บุคลากรที่เกี่ยวข้องมากที่สุด</p>
+                  <p className="mb-2 text-xs text-ink-muted">บุคลากรที่เกี่ยวข้องมากที่สุด</p>
                   <div className="space-y-1 text-sm">
                     {swapReport.byUser.slice(0, 5).map((u) => (
                       <div key={u.userId} className="flex justify-between">
@@ -177,20 +165,20 @@ export default function ReportsPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 text-base font-semibold">วิเคราะห์การลาหยุด — ปี {year}</h2>
+            <h2 className="mb-3 text-base font-semibold">วิเคราะห์การลาหยุด — ปี {year + 543}</h2>
             {!leaveReport || leaveReport.total === 0 ? (
-              <p className="text-sm text-gray-400">ไม่มีคำขอลาในปีนี้</p>
+              <p className="text-sm text-ink-muted">ไม่มีคำขอลาในปีนี้</p>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <Card>
-                  <p className="text-xs text-gray-400">คำขอลาทั้งหมด</p>
+                  <p className="text-xs text-ink-muted">คำขอลาทั้งหมด</p>
                   <p className="text-2xl font-semibold">{leaveReport.total}</p>
                   {leaveReport.approvalRatePercent !== null && (
                     <p className="mt-1 text-xs text-gray-500">อัตราอนุมัติ {leaveReport.approvalRatePercent}%</p>
                   )}
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-gray-400">แยกตามประเภทการลา</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตามประเภทการลา</p>
                   <div className="space-y-1 text-sm">
                     {Object.entries(leaveReport.byType).map(([type, count]) => (
                       <div key={type} className="flex justify-between">
@@ -201,7 +189,7 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-gray-400">แยกตามสถานะ</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตามสถานะ</p>
                   <div className="space-y-1 text-sm">
                     {Object.entries(leaveReport.byStatus).map(([status, count]) => (
                       <div key={status} className="flex justify-between">
@@ -212,25 +200,25 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card className="md:col-span-3">
-                  <p className="mb-2 text-xs text-gray-400">แนวโน้มรายเดือน</p>
+                  <p className="mb-2 text-xs text-ink-muted">แนวโน้มรายเดือน</p>
                   <div className="flex items-end gap-1" style={{ height: 80 }}>
                     {leaveReport.byMonth.map((count, i) => {
                       const max = Math.max(...leaveReport.byMonth, 1);
                       return (
                         <div key={i} className="flex flex-1 flex-col items-center gap-1">
                           <div
-                            className="w-full rounded-sm bg-shift-night"
+                            className="w-full rounded-sm bg-brand"
                             style={{ height: `${(count / max) * 60 + (count > 0 ? 4 : 0)}px` }}
                             title={`${THAI_MONTHS[i]}: ${count}`}
                           />
-                          <span className="text-[10px] text-gray-400">{THAI_MONTHS[i].slice(0, 3)}</span>
+                          <span className="text-[10px] text-ink-muted">{THAI_MONTHS[i].slice(0, 3)}</span>
                         </div>
                       );
                     })}
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-gray-400">แยกตาม Ward</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตาม Ward</p>
                   <div className="space-y-1 text-sm">
                     {leaveReport.byWard.map((w) => (
                       <div key={w.wardName} className="flex justify-between">

@@ -9,19 +9,25 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        shift: {
-          morning: '#F59E0B', // เช้า
-          afternoon: '#3B82F6', // บ่าย
-          night: '#4C1D95', // ดึก
-          leave: '#9CA3AF', // ลา
-          special: '#059669', // เวรพิเศษ
+        // สีหลักจาก Prototype "Smart Nurse Shift" (Figma) ส่วนสีเวรอยู่ที่ lib/shift-style.ts
+        brand: {
+          DEFAULT: '#1467B3',
+          sky: '#3291EA',
+          action: '#0085FF',
+          sage: '#88B7A4',
+          mist: '#E9F7F9',
+          rail: '#EFF6FF',
+          line: '#93D5E1',
         },
+        field: { DEFAULT: '#F4F5F9', border: '#DDDDE8' },
+        ink: { DEFAULT: '#1C2A3A', muted: '#5F6368' },
         risk: {
           normal: '#16A34A',
           warning: '#F59E0B',
           critical: '#DC2626',
         },
       },
+      fontFamily: { sans: ['Lato', 'Prompt', 'system-ui', 'sans-serif'] },
       fontSize: {
         base: ['14px', '20px'], // ขั้นต่ำ 14px บนมือถือ ตามหัวข้อ 7.1
       },

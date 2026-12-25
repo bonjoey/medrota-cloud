@@ -77,7 +77,7 @@ export default function DepartmentsPage() {
 
   return (
     <div>
-      <PageHeader title="แผนก" description="จัดกลุ่มหอผู้ป่วยภายใต้แผนก (FR-A04)" actions={<Button onClick={openCreate}>+ เพิ่มแผนก</Button>} />
+      <PageHeader title="แผนก" description="จัดกลุ่มหอผู้ป่วยภายใต้แผนก" actions={<Button onClick={openCreate}>+ เพิ่มแผนก</Button>} />
 
       {error && <Alert kind="error">{error}</Alert>}
 
@@ -99,7 +99,7 @@ export default function DepartmentsPage() {
                   <td className="px-4 py-3">{d.name}</td>
                   <td className="px-4 py-3">{d.wards?.length ?? 0}</td>
                   <td className="px-4 py-3 text-right">
-                    <button onClick={() => openEdit(d)} className="mr-3 text-shift-afternoon hover:underline">
+                    <button onClick={() => openEdit(d)} className="mr-3 text-brand hover:underline">
                       แก้ไข
                     </button>
                     <button onClick={() => handleDelete(d)} className="text-risk-critical hover:underline">

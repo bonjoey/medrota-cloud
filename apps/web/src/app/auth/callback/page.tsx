@@ -53,14 +53,14 @@ function OAuthCallbackInner() {
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 text-center shadow-sm">
-        <h1 className="text-lg font-semibold">MedRota Cloud</h1>
+        <h1 className="text-lg font-semibold">Smart Nurse Shift</h1>
         {error ? (
           <>
             <p className="text-sm text-risk-critical">{error}</p>
             <button
               type="button"
               onClick={() => router.push('/login')}
-              className="w-full rounded-md bg-shift-night px-3 py-2 text-base font-medium text-white"
+              className="w-full rounded-md bg-brand px-3 py-2 text-base font-medium text-white"
             >
               กลับไปหน้าเข้าสู่ระบบ
             </button>

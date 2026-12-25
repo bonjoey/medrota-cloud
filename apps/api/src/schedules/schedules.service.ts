@@ -112,8 +112,11 @@ export class SchedulesService {
       orderBy: { date: 'asc' },
     });
 
+    const ward = await this.prisma.ward.findUnique({ where: { id: schedule.wardId } });
+
     return {
       ...schedule,
+      ward,
       assignments,
       summary: this.computeSummary(assignments),
     };

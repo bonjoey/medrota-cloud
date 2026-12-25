@@ -2,13 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, nursePortalApi, type CalendarEntry } from '@/lib/api-client';
-import { Alert, Card, EmptyState, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { styleOfShift } from '@/lib/shift-style';
+import { PeriodPicker } from '@/components/period-picker';
+import { Alert, Card, EmptyState, PageHeader, Spinner } from '@/components/ui';
 
-const SHIFT_COLORS: Record<string, string> = { M: '#F59E0B', A: '#3B82F6', N: '#4C1D95' };
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
 const THAI_WEEKDAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
 /** FR-U05: Personal Calendar — มุมมองปฏิทินรายเดือนของเวรตนเอง */
@@ -41,22 +38,10 @@ export default function MyCalendarPage() {
 
   return (
     <div>
-      <PageHeader title="ปฏิทินของฉัน" description="มุมมองปฏิทินรายเดือนของเวรที่ประกาศใช้แล้ว (FR-U05)" />
+      <PageHeader title="ปฏิทินของฉัน" description="มุมมองปฏิทินรายเดือนของเวรที่ประกาศใช้แล้ว" />
 
       <div className="mb-4 flex gap-2">
-        <select className={`${inputClass} max-w-[160px]`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-          {THAI_MONTHS.map((m, i) => (
-            <option key={m} value={i + 1}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          className={`${inputClass} max-w-[120px]`}
-          value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-        />
+        <PeriodPicker value={{ month, year }} onChange={(p) => { setMonth(p.month); setYear(p.year); }} />
       </div>
 
       {error && <Alert kind="error">{error}</Alert>}
@@ -67,7 +52,7 @@ export default function MyCalendarPage() {
         <EmptyState label="ไม่มีเวรที่ประกาศใช้ในเดือนนี้" />
       ) : (
         <Card>
-          <div className="grid grid-cols-7 gap-1 text-center text-xs text-gray-400">
+          <div className="grid grid-cols-7 gap-1 text-center text-sm text-ink-muted">
             {THAI_WEEKDAYS.map((w) => (
               <div key={w} className="py-1">
                 {w}
@@ -81,15 +66,16 @@ export default function MyCalendarPage() {
             {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
               const entry = byDay.get(day);
               return (
-                <div key={day} className="aspect-square rounded-md border border-gray-100 p-1 text-xs">
-                  <div className="text-gray-400">{day}</div>
+                <div key={day} className="min-h-16 rounded-md border border-gray-200 p-1 text-sm md:min-h-24">
+                  <div className="text-ink-muted">{day}</div>
                   {entry && (
                     <div
-                      className="mt-1 rounded px-1 py-0.5 text-center font-medium text-white"
-                      style={{ backgroundColor: SHIFT_COLORS[entry.shiftTypeCode] ?? '#059669' }}
+                      className="mt-1 truncate rounded border-l-[3px] px-1 py-0.5 font-medium"
+                      style={{ background: styleOfShift(entry).bg, borderColor: styleOfShift(entry).bar, color: styleOfShift(entry).text }}
                       title={`${entry.shiftTypeName} ${entry.startTime}-${entry.endTime}`}
                     >
-                      {entry.shiftTypeCode}
+                      <span className="sm:hidden">{styleOfShift(entry).letter}</span>
+                      <span className="hidden sm:inline">{entry.shiftTypeName}</span>
                     </div>
                   )}
                 </div>

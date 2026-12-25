@@ -2,13 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, nursePortalApi, type MyScheduleResponse } from '@/lib/api-client';
-import { Alert, Badge, Card, EmptyState, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { PeriodPicker } from '@/components/period-picker';
+import { ShiftChip } from '@/components/shift-chip';
+import { Alert, Badge, Card, EmptyState, PageHeader, Spinner } from '@/components/ui';
 
-const SHIFT_COLORS: Record<string, string> = { M: '#F59E0B', A: '#3B82F6', N: '#4C1D95' };
-const THAI_MONTHS = [
-  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
-  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
-];
 
 /** FR-U02: มุมมองตารางเวรส่วนตัว พร้อมสรุปชั่วโมงและจำนวนเวร — เห็นเฉพาะที่ประกาศใช้แล้ว */
 export default function MySchedulePage() {
@@ -31,22 +28,10 @@ export default function MySchedulePage() {
 
   return (
     <div>
-      <PageHeader title="เวรของฉัน" description="ตารางเวรส่วนตัวที่ประกาศใช้แล้ว พร้อมสรุปชั่วโมงทำงาน (FR-U02)" />
+      <PageHeader title="เวรของฉัน" description="ตารางเวรส่วนตัวที่ประกาศใช้แล้ว พร้อมสรุปชั่วโมงทำงาน" />
 
       <div className="mb-4 flex gap-2">
-        <select className={`${inputClass} max-w-[160px]`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-          {THAI_MONTHS.map((m, i) => (
-            <option key={m} value={i + 1}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          className={`${inputClass} max-w-[120px]`}
-          value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-        />
+        <PeriodPicker value={{ month, year }} onChange={(p) => { setMonth(p.month); setYear(p.year); }} />
       </div>
 
       {error && <Alert kind="error">{error}</Alert>}
@@ -59,19 +44,19 @@ export default function MySchedulePage() {
         <>
           <div className="mb-4 grid grid-cols-3 gap-3">
             <Card>
-              <p className="text-xs text-gray-400">จำนวนเวรทั้งหมด</p>
+              <p className="text-xs text-ink-muted">จำนวนเวรทั้งหมด</p>
               <p className="text-2xl font-semibold">{data.summary.totalShifts}</p>
             </Card>
             <Card>
-              <p className="text-xs text-gray-400">ชั่วโมงรวม</p>
+              <p className="text-xs text-ink-muted">ชั่วโมงรวม</p>
               <p className="text-2xl font-semibold">{data.summary.totalHours.toFixed(1)}</p>
             </Card>
             <Card>
-              <p className="text-xs text-gray-400">แยกตามประเภทเวร</p>
+              <p className="text-xs text-ink-muted">แยกตามประเภทเวร</p>
               <div className="mt-1 flex flex-wrap gap-1">
                 {Object.entries(data.summary.byShiftTypeCode).map(([code, count]) => (
-                  <Badge key={code} color={SHIFT_COLORS[code] ?? '#059669'}>
-                    {code}: {count}
+                  <Badge key={code} color="#1467B3">
+                    {data.assignments.find((a) => a.shiftType.code === code)?.shiftType.name ?? code} {count}
                   </Badge>
                 ))}
               </div>
@@ -97,12 +82,11 @@ export default function MySchedulePage() {
                         {new Date(a.date).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' })}
                       </td>
                       <td className="px-4 py-3">
-                        <Badge color={SHIFT_COLORS[a.shiftType.code] ?? '#059669'}>{a.shiftType.code}</Badge>{' '}
-                        {a.shiftType.name}
+                        <ShiftChip shift={a.shiftType}>{a.shiftType.name}</ShiftChip>
                       </td>
                       <td className="px-4 py-3">
                         {a.shiftType.startTime} – {a.shiftType.endTime}
-                        {a.shiftType.crossesMidnight && <span className="ml-1 text-xs text-gray-400">(ข้ามคืน)</span>}
+                        {a.shiftType.crossesMidnight && <span className="ml-1 text-xs text-ink-muted">(ข้ามคืน)</span>}
                       </td>
                     </tr>
                   ))}

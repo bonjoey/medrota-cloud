@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { ChartPieIcon } from '@heroicons/react/24/outline';
 import {
   ApiError,
   fatigueApi,
@@ -14,6 +15,7 @@ import { canReviewOvertime } from '@/lib/roles';
 import { formatDay } from '@/lib/overtime-format';
 import { ALERT_STATUS, LEVELS, USAGE_NOTE } from '@/lib/fatigue-format';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { WorkloadPanel } from '@/components/workload-panel';
 import { PeriodPicker, type Period } from '@/components/period-picker';
 
 const messageOf = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -50,7 +52,8 @@ export default function FatiguePage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="ความเหนื่อยล้าของทีม"
+        title="รายงาน/วิเคราะห์ความเหนื่อยล้า"
+        icon={ChartPieIcon}
         description={isHead ? 'ดูว่าใครควรได้พัก และเพราะอะไร' : 'ภาพรวมรายหอผู้ป่วย ไม่แสดงรายบุคคลเพื่อความเป็นส่วนตัว'}
         actions={<PeriodPicker value={period} onChange={setPeriod} />}
       />
@@ -66,6 +69,7 @@ export default function FatiguePage() {
       </div>
       {error && <Alert>{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
+      <WorkloadPanel period={period} />
       {isHead ? <TeamView key={`h${version}`} period={period} /> : <WardOverview key={`w${version}`} period={period} />}
       <p className="text-sm text-gray-500">{USAGE_NOTE}</p>
       {policyOpen && (

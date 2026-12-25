@@ -1048,3 +1048,38 @@ export const downloadScheduleExport = (scheduleId: string, format: 'pdf' | 'xlsx
   downloadFile(`/schedules/${scheduleId}/export?format=${format}`, `schedule-${scheduleId}.${format}`);
 
 export { getAccessToken };
+
+// ---------------------------------------------------------------------------
+// Dashboard และรายงาน PDF ตาม Prototype
+// ---------------------------------------------------------------------------
+type PerLevel = Record<PositionLevel, number>;
+type PerKind<T> = Record<'MORNING' | 'AFTERNOON' | 'NIGHT', T>;
+export interface DashboardSummary {
+  staff: { total: number; byLevel: PerLevel };
+  workingDays: number;
+  offDays: number;
+  average: PerKind<number | null>;
+  trend: Array<{ month: number; year: number; byKind: PerKind<PerLevel>; otHours: number | null; otPeople: number | null }>;
+  leaveDays: Partial<Record<LeaveType, number>>;
+  workload: {
+    people: number;
+    streaks: { under3: number; three: number; four: number; over4: number };
+    maxStreak: number;
+    nightPercent: number | null;
+    longWeek: PerLevel;
+    averageOtHours: number | null;
+  };
+}
+
+export const dashboardApi = {
+  summary: (month: number, year: number, wardId?: string) =>
+    get<DashboardSummary>(`/dashboard/summary?${periodQuery(month, year)}${wardId ? `&wardId=${wardId}` : ''}`),
+};
+
+const positionQuery = (position?: string) => (position ? `&position=${position}` : '');
+export const reportFiles = {
+  schedulePdf: (scheduleId: string, position?: string) =>
+    request<Blob>(`/schedules/${scheduleId}/export?format=pdf${positionQuery(position)}`, { responseType: 'blob' }),
+  overtimeClaimPdf: (month: number, year: number, wardId: string, position?: string) =>
+    request<Blob>(`/reports/overtime-claim?${periodQuery(month, year)}&wardId=${wardId}${positionQuery(position)}`, { responseType: 'blob' }),
+};

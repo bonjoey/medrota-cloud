@@ -89,7 +89,7 @@ export default function LeavesPage() {
     <div>
       <PageHeader
         title="คำขอลา"
-        description="ยื่นคำขอลาและติดตามสถานะ (FR-U04) — หัวหน้าตึก/ผู้ดูแลระบบอนุมัติที่นี่ (FR-A13)"
+        description="ยื่นคำขอลาและติดตามสถานะ — หัวหน้าตึก/ผู้ดูแลระบบอนุมัติที่นี่"
         actions={<Button onClick={() => setShowForm(true)}>ยื่นคำขอลาใหม่</Button>}
       />
 
@@ -222,7 +222,7 @@ function LeaveCard({
             </p>
           )}
           {leave.status === 'REJECTED' && leave.rejectionReason && (
-            <p className="mt-1 text-xs text-gray-400">เหตุผลที่ปฏิเสธ: {leave.rejectionReason}</p>
+            <p className="mt-1 text-xs text-ink-muted">เหตุผลที่ปฏิเสธ: {leave.rejectionReason}</p>
           )}
         </div>
         <div className="flex flex-col items-end gap-2">
