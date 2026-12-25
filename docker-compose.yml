@@ -38,6 +38,7 @@ services:
       # เดียวกัน (docker-compose `environment` มีสิทธิ์เหนือ `env_file` เสมอ)
       DATABASE_URL: postgresql://medrota:medrota@postgres:5432/medrota_dev?schema=public
       AI_SERVICE_BASE_URL: http://ai:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-dev-only}
       REDIS_URL: redis://redis:6379
       AI_JOB_QUEUE_NAME: ai-jobs
     ports:
@@ -54,6 +55,7 @@ services:
     build:
       context: ./services/ai
     environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-dev-only}
       REDIS_URL: redis://redis:6379
       AI_JOB_QUEUE_NAME: ai-jobs
     ports:

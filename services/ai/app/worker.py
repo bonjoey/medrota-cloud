@@ -83,7 +83,8 @@ async def process(job, job_token: str) -> dict:
 
 
 async def main() -> None:
-    logger.info("เริ่ม AI Worker: queue=%s redis=%s concurrency=%d", QUEUE_NAME, REDIS_URL, WORKER_CONCURRENCY)
+    # ห้าม log REDIS_URL เพราะมีรหัสผ่านอยู่ข้างใน
+    logger.info("เริ่ม AI Worker: queue=%s concurrency=%d", QUEUE_NAME, WORKER_CONCURRENCY)
     worker = Worker(
         QUEUE_NAME,
         process,

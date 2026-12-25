@@ -61,7 +61,8 @@ async function main() {
       },
     });
     console.log(`สร้างบัญชี SuperAdmin: ${admin.employeeCode} / ${admin.email}`);
-    console.log(`รหัสผ่านเริ่มต้น: ${password} (ระบบจะบังคับให้เปลี่ยนในการเข้าสู่ระบบครั้งแรก)`);
+    const shown = process.env.SEED_SUPERADMIN_PASSWORD ? 'ตามที่ตั้งใน SEED_SUPERADMIN_PASSWORD' : password;
+    console.log(`รหัสผ่านเริ่มต้น: ${shown} (ระบบจะบังคับให้เปลี่ยนในการเข้าสู่ระบบครั้งแรก)`);
   }
 }
 

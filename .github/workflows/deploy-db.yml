@@ -1,0 +1,62 @@
+name: Deploy database
+
+# กดรันเองเท่านั้น เพื่อไม่ให้ migration ลงฐานข้อมูลจริงโดยไม่มีคนตั้งใจ
+# ตั้ง secrets ที่ Settings > Environments > production (ดู docs/deploy-vercel-supabase.md)
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'ข้อมูลเริ่มต้น'
+        type: choice
+        default: none
+        options:
+          - none
+          - admin
+          - demo
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-db
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      # migration ต้องใช้ Session pooler (port 5432) ไม่ใช่ Transaction pooler ที่แอปใช้
+      DATABASE_URL: ${{ secrets.DIRECT_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: test -n "$DATABASE_URL" || { echo "ยังไม่ได้ตั้ง secret DIRECT_URL"; exit 1; }
+      - run: npm install
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - name: ปิดไม่ให้ Data API ของ Supabase อ่านตารางได้
+        run: npx prisma db execute --file prisma/post-deploy.sql --schema prisma/schema.prisma
+      - name: สร้างโรงพยาบาลและผู้ดูแลระบบคนแรก
+        if: inputs.seed != 'none'
+        run: |
+          test -n "$SEED_SUPERADMIN_PASSWORD" || { echo "ยังไม่ได้ตั้ง secret SEED_SUPERADMIN_PASSWORD"; exit 1; }
+          npm run build:seed
+          node dist-seed/seed.js
+        env:
+          SEED_HOSPITAL_NAME: ${{ vars.SEED_HOSPITAL_NAME || 'โรงพยาบาลตัวอย่าง (Demo Hospital)' }}
+          SEED_SUPERADMIN_EMPLOYEE_CODE: ${{ vars.SEED_SUPERADMIN_EMPLOYEE_CODE || 'SA0001' }}
+          SEED_SUPERADMIN_EMAIL: ${{ vars.SEED_SUPERADMIN_EMAIL || 'superadmin@example.com' }}
+          SEED_SUPERADMIN_PASSWORD: ${{ secrets.SEED_SUPERADMIN_PASSWORD }}
+      - name: ใส่ข้อมูลจำลอง
+        if: inputs.seed == 'demo'
+        run: |
+          test -n "$SEED_TEST_NURSE_PASSWORD" || { echo "ยังไม่ได้ตั้ง secret SEED_TEST_NURSE_PASSWORD"; exit 1; }
+          node dist-seed/seed-test-data.js
+          node dist-demo/prisma/seed-demo.js
+        env:
+          SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}

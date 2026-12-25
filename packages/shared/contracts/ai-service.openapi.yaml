@@ -38,6 +38,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /api/v1/ai/schedules/suggest/{job_id}:
     get:
       tags:
@@ -45,6 +47,8 @@ paths:
       summary: Get Suggestion Result
       description: GET /api/v1/ai/schedules/suggest/{jobId} — ตรวจสถานะและรับผลตารางที่เสนอ
       operationId: get_suggestion_result_api_v1_ai_schedules_suggest__job_id__get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: job_id
         in: path
@@ -97,6 +101,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /api/v1/ai/forecast:
     post:
       tags:
@@ -122,6 +128,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /api/v1/ai/fatigue-score/batch:
     post:
       tags:
@@ -150,6 +158,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /health:
     get:
       summary: Health
@@ -977,3 +987,7 @@ components:
       - msg
       - type
       title: ValidationError
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer

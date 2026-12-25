@@ -9,10 +9,17 @@ import 'dotenv/config';
 
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { assertProductionConfig } from './common/config/production-config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  assertProductionConfig();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  // บน Cloud มี proxy ของผู้ให้บริการคั่นหนึ่งชั้น ถ้าไม่ตั้ง Audit Log จะบันทึก IP ของ proxy แทนผู้ใช้
+  if (isProduction) app.set('trust proxy', 1);
 
   // NFR-01: validate ทุก Input ตั้งแต่ชั้นเดียว ป้องกันข้อมูลผิดรูปแบบเข้าสู่ Business Logic
   app.useGlobalPipes(
@@ -23,7 +30,7 @@ async function bootstrap() {
     }),
   );
 
-  app.enableCors();
+  app.enableCors(isProduction ? { origin: process.env.WEB_APP_URL } : undefined);
   app.setGlobalPrefix('api/v1');
 
   const port = process.env.PORT ?? 4000;

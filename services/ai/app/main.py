@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
+from app.auth import require_service_token
 from app.routers import fatigue, forecast, schedule
 
 app = FastAPI(
@@ -11,9 +12,8 @@ app = FastAPI(
     version="0.1.0",
 )
 
-app.include_router(schedule.router, prefix="/api/v1/ai")
-app.include_router(forecast.router, prefix="/api/v1/ai")
-app.include_router(fatigue.router, prefix="/api/v1/ai")
+for module in (schedule, forecast, fatigue):
+    app.include_router(module.router, prefix="/api/v1/ai", dependencies=[Depends(require_service_token)])
 
 
 @app.get("/health")

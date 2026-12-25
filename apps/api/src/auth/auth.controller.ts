@@ -61,7 +61,7 @@ export class AuthController {
   async googleCallback(@Req() req: Request, @Res() res: Response) {
     const profile = req.user as GoogleOauthProfile;
     const result = await this.authService.loginWithGoogle(profile, req.ip);
-    const code = this.oauthExchange.create(result);
+    const code = await this.oauthExchange.create(result);
     const webAppUrl = this.config.get<string>('WEB_APP_URL') ?? 'http://localhost:3000';
     res.redirect(`${webAppUrl}/auth/callback?code=${encodeURIComponent(code)}`);
   }
@@ -70,7 +70,7 @@ export class AuthController {
   @Public()
   @Post('oauth/exchange')
   async exchangeOauthCode(@Body() dto: OauthExchangeDto) {
-    const result = this.oauthExchange.consume(dto.code);
+    const result = await this.oauthExchange.consume(dto.code);
     if (!result) {
       throw new UnauthorizedException('รหัสเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่');
     }

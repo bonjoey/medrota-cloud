@@ -359,7 +359,7 @@ async function main() {
     }
   }
 
-  console.log(`\nเสร็จสิ้น — รหัสผ่านเริ่มต้นของพยาบาลทดสอบทุกคน: ${DEFAULT_NURSE_PASSWORD}`);
+  console.log(`\nเสร็จสิ้น — รหัสผ่านเริ่มต้นของพยาบาลทดสอบทุกคน: ${process.env.SEED_TEST_NURSE_PASSWORD ? 'ตามที่ตั้งใน SEED_TEST_NURSE_PASSWORD' : DEFAULT_NURSE_PASSWORD}`);
   console.log('(ไม่ได้สร้างข้อมูลตารางเวร/การมอบหมายเวร — Schedule / ScheduleAssignment — ตามคำขอ)');
 }
 

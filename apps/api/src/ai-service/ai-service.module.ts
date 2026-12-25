@@ -17,6 +17,7 @@ import { AiServiceClient } from './ai-service.client';
       useFactory: (config: ConfigService) => ({
         baseURL: config.get<string>('AI_SERVICE_BASE_URL') ?? 'http://localhost:8000',
         timeout: 15_000,
+        headers: { Authorization: `Bearer ${config.get<string>('AI_SERVICE_TOKEN') ?? ''}` },
       }),
     }),
   ],
