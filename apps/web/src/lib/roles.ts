@@ -52,3 +52,12 @@ export function canApproveLeave(role: Role) {
 export function canApproveSwap(role: Role) {
   return role === 'SUPER_ADMIN' || role === 'WARD_ADMIN' || role === 'HEAD_NURSE';
 }
+
+// MVP 4: OT — หัวหน้าตึกตรวจและอนุมัติเฉพาะ Ward ของตน ส่วนนำเข้าไฟล์/คำนวณ/ปิดรอบเป็นของ Admin
+export function canReviewOvertime(role: Role) {
+  return role === 'SUPER_ADMIN' || role === 'WARD_ADMIN' || role === 'HEAD_NURSE';
+}
+
+export function canManagePayroll(role: Role) {
+  return role === 'SUPER_ADMIN' || role === 'WARD_ADMIN';
+}

@@ -46,7 +46,8 @@ def shift_hours(meta: dict) -> float:
     end_h, end_m = (int(p) for p in meta["endTime"].split(":"))
     start_minutes = start_h * 60 + start_m
     end_minutes = end_h * 60 + end_m
-    if meta.get("crossesMidnight") or end_minutes <= start_minutes:
+    # เวรดึก 00:00-08:00 ตั้ง crossesMidnight=true ไว้บอกว่าเป็นเวรดึก แต่ยาว 8 ชม. ไม่ใช่ 32
+    if end_minutes <= start_minutes:
         end_minutes += 24 * 60
     return (end_minutes - start_minutes) / 60
 

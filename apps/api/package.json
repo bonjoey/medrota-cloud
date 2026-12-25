@@ -19,7 +19,8 @@
     "prisma:seed": "ts-node prisma/seed.ts",
     "prisma:seed:docker": "node dist-seed/seed.js",
     "seed:test-data": "ts-node prisma/seed-test-data.ts",
-    "seed:test-data:docker": "node dist-seed/seed-test-data.js"
+    "seed:test-data:docker": "node dist-seed/seed-test-data.js",
+    "prisma:deploy": "prisma migrate deploy"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -71,5 +72,32 @@
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.4"
+  },
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "rootDir": "src",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.ts$": "ts-jest"
+    },
+    "collectCoverageFrom": [
+      "attendance/*.parser.ts",
+      "overtime/*.calculator.ts",
+      "common/utils/*-time.util.ts"
+    ],
+    "coverageDirectory": "../coverage",
+    "coverageThreshold": {
+      "global": {
+        "statements": 70,
+        "branches": 70,
+        "functions": 70,
+        "lines": 70
+      }
+    },
+    "testEnvironment": "node"
   }
 }

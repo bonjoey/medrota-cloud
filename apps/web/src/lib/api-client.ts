@@ -76,7 +76,8 @@ async function request<T>(path: string, options: RequestOptions = {}, isRetry = 
   const res = await fetch(`${BASE}${path}`, {
     ...options,
     headers: {
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      // FormData ต้องให้ browser ใส่ Content-Type พร้อม boundary เอง
+      ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
@@ -94,7 +95,8 @@ async function request<T>(path: string, options: RequestOptions = {}, isRetry = 
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));
-    throw new ApiError(res.status, body.message ?? 'เกิดข้อผิดพลาด', body);
+    const message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+    throw new ApiError(res.status, message ?? 'เกิดข้อผิดพลาด', body);
   }
 
   if (options.responseType === 'blob') {
@@ -639,20 +641,225 @@ export const nursePortalApi = {
     get<DepartmentScheduleResponse>(`/my/department-schedule?month=${month}&year=${year}`),
 };
 
-/** ดาวน์โหลดไฟล์ export (ต้องแนบ Authorization header เอง เพราะเป็น Blob ไม่ใช่ JSON) */
-export async function downloadScheduleExport(scheduleId: string, format: 'pdf' | 'xlsx') {
-  const blob = await request<Blob>(
-    `/schedules/${scheduleId}/export?format=${format}`,
-    { method: 'GET', responseType: 'blob' },
-  );
+// ---------------------------------------------------------------------------
+// MVP 4: นำเข้าเวลาลงงาน (INT-01 ผ่านไฟล์) + OT (FR-A14, FR-U06, FR-U07, FR-R02, FR-R03, BP-04)
+// ค่า Decimal จาก API เป็น string เสมอ
+// ---------------------------------------------------------------------------
+
+export interface AttendanceImportResult {
+  id: string | null;
+  dryRun: boolean;
+  fileName: string;
+  totalRows: number;
+  createdRows: number;
+  updatedRows: number;
+  duplicateRows: number;
+  flaggedRows: number;
+  errorRows: number;
+  errors: Array<{ row: number; employeeCode: string; message: string }>;
+}
+
+export interface AttendanceImportRecord extends Omit<AttendanceImportResult, 'dryRun'> {
+  id: string;
+  createdAt: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  userId: string;
+  user: { id: string; fullName: string; employeeCode: string; primaryWard?: { name: string } | null };
+  workDate: string;
+  clockIn: string | null;
+  clockOut: string | null;
+  dataQualityFlag: 'INCOMPLETE_PAIR' | 'INVALID_DURATION' | 'EXCLUDED_BY_ADMIN' | null;
+  correctionReason: string | null;
+}
+
+/** clockIn/clockOut ที่ส่งเข้าเป็นเวลาท้องถิ่นของโรงพยาบาล "YYYY-MM-DDTHH:MM" */
+interface AttendanceTimes {
+  clockIn: string;
+  clockOut: string;
+  reason: string;
+}
+
+export const attendanceApi = {
+  importFile: (file: File, dryRun: boolean) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<AttendanceImportResult>(`/attendance/imports?dryRun=${dryRun}`, { method: 'POST', body });
+  },
+  imports: () => get<AttendanceImportRecord[]>('/attendance/imports'),
+  issues: (month: number, year: number) =>
+    get<AttendanceRecord[]>(`/attendance/records?month=${month}&year=${year}&issuesOnly=true`),
+  create: (data: AttendanceTimes & { userId: string }) => post<AttendanceRecord>('/attendance/records', data),
+  correct: (id: string, data: AttendanceTimes) => patch<AttendanceRecord>(`/attendance/records/${id}`, data),
+  exclude: (id: string, reason: string) => post<AttendanceRecord>(`/attendance/records/${id}/exclude`, { reason }),
+};
+
+export type OvertimeMethod = 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
+export type OvertimeStatus = 'PENDING_REVIEW' | 'DISPUTED' | 'APPROVED' | 'LOCKED';
+export type OvertimeLineKind = 'WORKED' | 'ABSENT' | 'LEAVE' | 'UNPLANNED' | 'DATA_ISSUE';
+
+export interface OvertimePolicy {
+  method: OvertimeMethod;
+  monthlyStandardHours: string | null;
+  hourlyRateRn: string;
+  hourlyRatePn: string;
+  hourlyRateNa: string;
+  graceMinutes: number;
+  minOtMinutes: number;
+  roundingMinutes: number;
+  midnightShiftNextDay: boolean;
+}
+
+export interface OvertimePolicyPayload {
+  method: OvertimeMethod;
+  monthlyStandardHours?: number;
+  hourlyRateRn: number;
+  hourlyRatePn: number;
+  hourlyRateNa: number;
+  graceMinutes: number;
+  minOtMinutes: number;
+  roundingMinutes: number;
+  midnightShiftNextDay: boolean;
+}
+
+export interface OvertimePeriod {
+  id: string;
+  month: number;
+  year: number;
+  status: 'OPEN' | 'CLOSED';
+  lastCalculatedAt?: string | null;
+  closedAt: string | null;
+}
+
+export interface OvertimeLine {
+  id: string;
+  workDate: string;
+  kind: OvertimeLineKind;
+  shiftName: string | null;
+  plannedStart: string | null;
+  plannedEnd: string | null;
+  clockIn: string | null;
+  clockOut: string | null;
+  plannedMinutes: number;
+  actualMinutes: number;
+  lateMinutes: number;
+  earlyLeaveMinutes: number;
+  calculatedOtMinutes: number;
+  otMinutes: number;
+  multiplier: string;
+  otAmount: string;
+  needsReview: boolean;
+  resolvedAt: string | null;
+  resolutionReason: string | null;
+}
+
+export interface OvertimeRecordBase {
+  id: string;
+  userId: string;
+  positionLevel: PositionLevel;
+  hourlyRate: string;
+  plannedHours: string;
+  actualHours: string;
+  varianceHours: string;
+  otHours: string;
+  otAmount: string;
+  status: OvertimeStatus;
+  explanationNote: string | null;
+  returnReason: string | null;
+}
+
+export interface OvertimeRecordRow extends OvertimeRecordBase {
+  user: { fullName: string; employeeCode: string };
+  ward: { name: string } | null;
+  unresolvedCount: number;
+}
+
+export interface OvertimeRecordDetail extends OvertimeRecordBase {
+  user: { fullName: string; employeeCode: string };
+  period: OvertimePeriod;
+  lines: OvertimeLine[];
+}
+
+export interface OvertimeAdjustment {
+  id: string;
+  user?: { fullName: string; employeeCode: string };
+  originalMonth: number;
+  originalYear: number;
+  hoursDelta: string;
+  amountDelta: string;
+  reason: string;
+}
+
+export interface ManpowerRow {
+  wardName: string;
+  positionLevel: PositionLevel;
+  plannedPeople: number;
+  actualPeople: number;
+  plannedShifts: number;
+  actualShifts: number;
+  varianceShifts: number;
+  plannedHours: number;
+  actualHours: number;
+  varianceHours: number;
+}
+
+export const overtimeApi = {
+  policy: () => get<{ policy: OvertimePolicy | null }>('/overtime/policy'),
+  savePolicy: (data: OvertimePolicyPayload) => put<OvertimePolicy>('/overtime/policy', data),
+  overview: (month: number, year: number) =>
+    get<{ period: OvertimePeriod | null; records: OvertimeRecordRow[]; adjustments: OvertimeAdjustment[] }>(
+      `/overtime?month=${month}&year=${year}`,
+    ),
+  calculate: (month: number, year: number) =>
+    post<{ people: number; reopened: number; needsReview: number }>('/overtime/calculate', { month, year }),
+  close: (month: number, year: number) => post<{ status: 'CLOSED' }>('/overtime/close', { month, year }),
+  record: (id: string) => get<OvertimeRecordDetail>(`/overtime/records/${id}`),
+  resolveLine: (id: string, otMinutes: number, reason: string) =>
+    patch<OvertimeLine>(`/overtime/lines/${id}`, { otMinutes, reason }),
+  approve: (id: string) => post(`/overtime/records/${id}/approve`),
+  returnForReview: (id: string, reason: string) => post(`/overtime/records/${id}/return`, { reason }),
+  createAdjustment: (data: {
+    userId: string;
+    originalMonth: number;
+    originalYear: number;
+    month: number;
+    year: number;
+    hoursDelta: number;
+    amountDelta: number;
+    reason: string;
+  }) => post<OvertimeAdjustment>('/overtime/adjustments', data),
+  mine: (month: number, year: number) =>
+    get<{
+      period: OvertimePeriod | null;
+      record: (OvertimeRecordBase & { lines: OvertimeLine[] }) | null;
+      adjustments: OvertimeAdjustment[];
+    }>(`/my/overtime?month=${month}&year=${year}`),
+  explain: (id: string, reason: string) => post(`/my/overtime/${id}/explain`, { reason }),
+  manpower: (month: number, year: number) =>
+    get<{ calculatedAt: string | null; rows: ManpowerRow[] }>(`/reports/manpower?month=${month}&year=${year}`),
+  download: (month: number, year: number, format: 'xlsx' | 'csv') =>
+    downloadFile(
+      `/overtime/export?month=${month}&year=${year}&format=${format}`,
+      `payroll-ot-${year}-${String(month).padStart(2, '0')}.${format}`,
+    ),
+};
+
+/** ดาวน์โหลดไฟล์ผ่าน API (ต้องแนบ Authorization header เอง จึงใช้ลิงก์ตรงไม่ได้) */
+async function downloadFile(path: string, fileName: string) {
+  const blob = await request<Blob>(path, { method: 'GET', responseType: 'blob' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `schedule-${scheduleId}.${format}`;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+export const downloadScheduleExport = (scheduleId: string, format: 'pdf' | 'xlsx') =>
+  downloadFile(`/schedules/${scheduleId}/export?format=${format}`, `schedule-${scheduleId}.${format}`);
 
 export { getAccessToken };

@@ -46,6 +46,9 @@ model Hospital {
   forecastResults ForecastResult[]
   aiJobs          AiJob[]
   auditLogs       AuditLog[]
+  attendanceImports AttendanceImport[]
+  overtimePolicy  OvertimePolicy?
+  overtimePeriods OvertimePeriod[]
 
   @@map("hospitals")
 }
@@ -90,6 +93,7 @@ model Ward {
   schedulingRules SchedulingRule[]
   forecastResults ForecastResult[]
   aiJobs          AiJob[]
+  overtimeRecords OvertimeRecord[]
 
   @@map("wards")
 }
@@ -160,6 +164,7 @@ model User {
   leaveRequests            LeaveRequest[]
   timeAttendanceRecords    TimeAttendanceRecord[]
   overtimeRecords          OvertimeRecord[]
+  overtimeAdjustments      OvertimeAdjustment[]
   fatigueScores            FatigueScore[]
   notifications            Notification[]
   auditLogs                AuditLog[]
@@ -321,8 +326,6 @@ model ScheduleAssignment {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  overtimeRecords OvertimeRecord[]
-
   // ห้ามมอบหมายเวรซ้อนทับ (Hard Constraint สำคัญที่สุด) — บังคับระดับ DB ด้วย
   @@unique([userId, date])
   @@map("schedule_assignments")
@@ -434,64 +437,217 @@ model LeaveRequest {
 
 enum ImportMethod {
   API
-  FILE_IMPORT // RK-03 fallback เมื่อระบบลงเวลางานไม่รองรับ API
+  FILE_IMPORT // เส้นทางหลักของ INT-01 (ตัดสินใจ 25 ธ.ค. 2026: ยังไม่เชื่อม API ตรง)
+  MANUAL      // Admin เพิ่มรายการแทนการลืมลงเวลา (ต้องมีเหตุผลเสมอ)
 
   @@map("import_method")
 }
 
+/// INT-01, RK-03: ประวัติการนำเข้าไฟล์ลงเวลา 1 แถวต่อ 1 ไฟล์
+model AttendanceImport {
+  id            String   @id @default(uuid())
+  hospitalId    String
+  hospital      Hospital @relation(fields: [hospitalId], references: [id])
+  fileName      String
+  importedById  String   // actor reference (ไม่ enforce FK เหมือน ScheduleChangeLog)
+  totalRows     Int
+  createdRows   Int
+  updatedRows   Int
+  duplicateRows Int
+  flaggedRows   Int
+  errorRows     Int
+  errors        Json     // [{ row, employeeCode, message }]
+  createdAt     DateTime @default(now())
+
+  records TimeAttendanceRecord[]
+
+  @@index([hospitalId, createdAt])
+  @@map("attendance_imports")
+}
+
 /// INT-01: ข้อมูล Clock-in/Clock-out จริงจากระบบ Time Attendance
 model TimeAttendanceRecord {
-  id                   String        @id @default(uuid())
-  userId               String
-  user                 User          @relation(fields: [userId], references: [id])
-  clockIn              DateTime?
-  clockOut             DateTime?
-  sourceSystem         String?       // ชื่อ Vendor จริง — รอข้อมูลจาก [ระบุ Vendor ที่ใช้] ใน PRD CON-01
-  importMethod         ImportMethod  @default(API)
-  /// กันรายการที่ไม่สมบูรณ์ออกจากการคำนวณ ตาม BP-04 EX-1 ("ห้ามประมาณค่าแทนโดยอัตโนมัติ")
-  dataQualityFlag      String?       // "INCOMPLETE_PAIR" | "CROSSES_MIDNIGHT" | "MISSING" | null = ปกติ
-  excludedFromCalc     Boolean       @default(false)
-  createdAt            DateTime      @default(now())
+  id               String            @id @default(uuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id])
+  importId         String?
+  import           AttendanceImport? @relation(fields: [importId], references: [id])
+  /// วันที่ตามเวลาท้องถิ่นของการลงเวลาครั้งแรกที่มี — ใช้ค้นหารายเดือน ไม่ใช่วันที่ของเวร
+  workDate         DateTime          @db.Date
+  clockIn          DateTime?
+  clockOut         DateTime?
+  sourceSystem     String?
+  importMethod     ImportMethod      @default(FILE_IMPORT)
+  /// ค่าเดิมจากไฟล์ (เข้า|ออก) — กันนำเข้าซ้ำ แม้ Admin จะแก้เวลาไปแล้ว
+  sourceKey        String?
+  /// BP-04 EX-1: "INCOMPLETE_PAIR" | "INVALID_DURATION" | "EXCLUDED_BY_ADMIN" | null = ปกติ
+  dataQualityFlag  String?
+  excludedFromCalc Boolean           @default(false)
+  /// ต้องมีทุกครั้งที่คนแก้หรือเพิ่มเวลาเอง (BP-04 ขั้นที่ 4) — ค่าก่อน/หลังอยู่ใน AuditLog
+  correctionReason String?
+  correctedById    String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
+  @@unique([userId, clockIn])
+  @@unique([userId, sourceKey])
+  @@index([userId, workDate])
   @@map("time_attendance_records")
+}
+
+enum OvertimeMethod {
+  AFTER_SHIFT       // OT = เวลาที่ทำเกินเวลาเลิกเวร
+  MONTHLY_THRESHOLD // OT = ชั่วโมงสะสมทั้งเดือนส่วนที่เกินชั่วโมงมาตรฐาน
+
+  @@map("overtime_method")
+}
+
+/// FR-A14: หลักเกณฑ์คำนวณ OT ของโรงพยาบาล (1 ชุดต่อโรงพยาบาล)
+model OvertimePolicy {
+  id                       String         @id @default(uuid())
+  hospitalId               String         @unique
+  hospital                 Hospital       @relation(fields: [hospitalId], references: [id])
+  method                   OvertimeMethod @default(AFTER_SHIFT)
+  monthlyStandardHours     Decimal?       @db.Decimal(6, 2)
+  /// อัตรา OT ฐาน (บาท/ชั่วโมง) — คูณด้วย ShiftType.compensationRate อีกชั้น
+  hourlyRateRn             Decimal        @db.Decimal(10, 2)
+  hourlyRatePn             Decimal        @db.Decimal(10, 2)
+  hourlyRateNa             Decimal        @db.Decimal(10, 2)
+  graceMinutes             Int            @default(15)
+  minOtMinutes             Int            @default(30)
+  roundingMinutes          Int            @default(30)
+  /// เวรที่ตั้ง crossesMidnight แต่เริ่มหลังเที่ยงคืน (เช่น ดึก 00:00-08:00) ของวันที่ D
+  /// true = ทำงานเช้ามืดของวันที่ D+1 (ตรงกับที่ Solver ตีความ), false = วันที่ D
+  midnightShiftNextDay     Boolean        @default(true)
+  updatedById              String?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  @@map("overtime_policies")
+}
+
+enum OvertimePeriodStatus {
+  OPEN
+  CLOSED
+
+  @@map("overtime_period_status")
+}
+
+/// BP-04: รอบเบิกจ่ายรายเดือนของทั้งโรงพยาบาล ปิดแล้วแก้ย้อนหลังไม่ได้ (EX-2)
+model OvertimePeriod {
+  id               String               @id @default(uuid())
+  hospitalId       String
+  hospital         Hospital             @relation(fields: [hospitalId], references: [id])
+  month            Int
+  year             Int
+  status           OvertimePeriodStatus @default(OPEN)
+  lastCalculatedAt DateTime?
+  closedAt         DateTime?
+  closedById       String?
+  lastExportedAt   DateTime?
+  createdAt        DateTime             @default(now())
+
+  records     OvertimeRecord[]
+  adjustments OvertimeAdjustment[]
+
+  @@unique([hospitalId, year, month])
+  @@map("overtime_periods")
 }
 
 enum OvertimeStatus {
   PENDING_REVIEW
-  DISPUTED
+  DISPUTED       // บุคลากรชี้แจงส่วนต่างแล้ว รอผู้อนุมัติตัดสิน
   APPROVED
-  LOCKED      // ปิดรอบแล้ว ห้ามแก้ย้อนหลัง (BP-04 EX-2)
-  ADJUSTED    // รายการปรับปรุงในรอบถัดไป อ้างอิงรอบเดิม
+  LOCKED         // ปิดรอบแล้ว ห้ามแก้ย้อนหลัง (BP-04 EX-2)
 
   @@map("overtime_status")
 }
 
-/// FR-A14, FR-R03: คำนวณ OT จากการขึ้นเวรจริง เทียบกับแผน
+/// FR-A14, FR-R03: สรุป OT รายคนต่อรอบ
 model OvertimeRecord {
-  id                     String             @id @default(uuid())
-  userId                 String
-  user                   User               @relation(fields: [userId], references: [id])
-  scheduleAssignmentId   String?
-  scheduleAssignment     ScheduleAssignment? @relation(fields: [scheduleAssignmentId], references: [id])
-  month                  Int
-  year                   Int
-  plannedHours           Decimal            @db.Decimal(6, 2)
-  actualHours            Decimal            @db.Decimal(6, 2)
-  varianceHours          Decimal            @db.Decimal(6, 2)
-  otHours                Decimal            @db.Decimal(6, 2)
-  otAmount               Decimal            @db.Decimal(12, 2)
-  status                 OvertimeStatus     @default(PENDING_REVIEW)
-  explanationNote        String?            // ชี้แจงส่วนต่างจากพยาบาล (BP-04 ขั้นที่ 3)
-  approvedById           String?
-  approvedAt             DateTime?
-  exportedToPayrollAt    DateTime?          // INT-02
-  adjustmentOfRecordId   String?            // อ้างอิงรายการเดิมถ้าเป็นรายการปรับปรุง
+  id              String         @id @default(uuid())
+  periodId        String
+  period          OvertimePeriod @relation(fields: [periodId], references: [id])
+  userId          String
+  user            User           @relation(fields: [userId], references: [id])
+  wardId          String?        // snapshot Ward หลักตอนคำนวณ
+  ward            Ward?          @relation(fields: [wardId], references: [id])
+  positionLevel   PositionLevel  // snapshot ระดับตำแหน่งตอนคำนวณ
+  hourlyRate      Decimal        @db.Decimal(10, 2)
+  plannedHours    Decimal        @db.Decimal(6, 2)
+  actualHours     Decimal        @db.Decimal(6, 2)
+  varianceHours   Decimal        @db.Decimal(6, 2)
+  otHours         Decimal        @db.Decimal(6, 2)
+  otAmount        Decimal        @db.Decimal(12, 2)
+  status          OvertimeStatus @default(PENDING_REVIEW)
+  /// ลายนิ้วมือของผลคำนวณก่อนมีคนแก้ — เปลี่ยนเมื่อไร รายการที่อนุมัติแล้วต้องกลับมาตรวจใหม่
+  calcHash        String
+  explanationNote String?        // ชี้แจงส่วนต่างจากพยาบาล (BP-04 ขั้นที่ 3)
+  explainedAt     DateTime?
+  returnReason    String?        // เหตุผลที่ถูกส่งกลับมาตรวจใหม่
+  approvedById    String?
+  approvedAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  lines OvertimeLine[]
 
-  @@unique([userId, month, year])
+  @@unique([periodId, userId])
   @@map("overtime_records")
+}
+
+/// FR-U06, FR-R02: เทียบแผนกับผลจริงรายเวร
+model OvertimeLine {
+  id               String         @id @default(uuid())
+  overtimeRecordId String
+  overtimeRecord   OvertimeRecord @relation(fields: [overtimeRecordId], references: [id], onDelete: Cascade)
+  /// ไม่ผูก FK เพราะการแลกเวรลบแล้วสร้าง ScheduleAssignment ใหม่ — แถวนี้เป็น snapshot
+  assignmentId     String?
+  /// Ward ที่ขึ้นเวรจริง (อาจต่างจาก Ward หลักของบุคลากร)
+  wardId           String?
+  lineKey          String         // ใช้คงผลตัดสินเดิมไว้เมื่อคำนวณซ้ำแล้วข้อมูลไม่เปลี่ยน
+  workDate         DateTime       @db.Date
+  /// "WORKED" | "ABSENT" | "LEAVE" | "UNPLANNED" | "DATA_ISSUE"
+  kind             String
+  shiftCode        String?
+  shiftName        String?
+  plannedStart     DateTime?
+  plannedEnd       DateTime?
+  clockIn          DateTime?
+  clockOut         DateTime?
+  plannedMinutes   Int
+  actualMinutes    Int
+  lateMinutes      Int            @default(0)
+  earlyLeaveMinutes Int           @default(0)
+  calculatedOtMinutes Int         // ค่าที่ระบบคำนวณ ไม่เปลี่ยนเมื่อมีคนแก้
+  otMinutes        Int            // ค่าที่ใช้จริงหลังผู้อนุมัติตัดสิน
+  multiplier       Decimal        @db.Decimal(10, 2)
+  otAmount         Decimal        @db.Decimal(12, 2)
+  needsReview      Boolean        @default(false)
+  resolvedById     String?
+  resolvedAt       DateTime?
+  resolutionReason String?
+
+  @@unique([overtimeRecordId, lineKey])
+  @@map("overtime_lines")
+}
+
+/// BP-04 EX-2: รายการปรับปรุงของรอบที่ปิดแล้ว จ่ายในรอบถัดไปที่ยังเปิดอยู่
+model OvertimeAdjustment {
+  id                 String         @id @default(uuid())
+  periodId           String         // รอบที่จะจ่าย
+  period             OvertimePeriod @relation(fields: [periodId], references: [id])
+  userId             String
+  user               User           @relation(fields: [userId], references: [id])
+  originalMonth      Int            // รอบเดิมที่ผิดพลาด
+  originalYear       Int
+  hoursDelta         Decimal        @db.Decimal(6, 2)
+  amountDelta        Decimal        @db.Decimal(12, 2)
+  reason             String
+  createdById        String
+  createdAt          DateTime       @default(now())
+
+  @@map("overtime_adjustments")
 }
 
 // ---------------------------------------------------------------------------

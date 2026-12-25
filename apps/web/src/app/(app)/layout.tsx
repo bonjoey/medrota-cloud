@@ -4,7 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { ROLE_LABELS, canManageHospitalSettings, canManageOrgStructure, canViewUsers } from '@/lib/roles';
+import {
+  ROLE_LABELS,
+  canManageHospitalSettings,
+  canManageOrgStructure,
+  canReviewOvertime,
+  canViewUsers,
+} from '@/lib/roles';
 import { notificationsApi, type NotificationRecord, type Role } from '@/lib/api-client';
 
 interface NavItem {
@@ -22,6 +28,9 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/my-calendar', label: 'ปฏิทินของฉัน', show: () => true },
   { href: '/leaves', label: 'คำขอลา', show: () => true },
   { href: '/shift-swaps', label: 'แลกเวร', show: () => true },
+  { href: '/my-overtime', label: 'OT ของฉัน', show: () => true },
+  { href: '/attendance', label: 'เวลาลงงาน', show: canReviewOvertime },
+  { href: '/overtime', label: 'ตรวจและเบิก OT', show: canReviewOvertime },
   { href: '/reports', label: 'รายงาน', show: canViewUsers },
   { href: '/users', label: 'ผู้ใช้งาน', show: canViewUsers },
   { href: '/wards', label: 'หอผู้ป่วย', show: canManageOrgStructure },

@@ -1,7 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ApiError, reportsApi, type LeaveAnalysisReport, type ShiftSwapHistoryReport } from '@/lib/api-client';
+import {
+  ApiError,
+  overtimeApi,
+  reportsApi,
+  type LeaveAnalysisReport,
+  type ManpowerRow,
+  type ShiftSwapHistoryReport,
+} from '@/lib/api-client';
 import { Alert, Card, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const THAI_MONTHS = [
@@ -40,14 +47,16 @@ export default function ReportsPage() {
   const [year, setYear] = useState(now.getFullYear());
   const [swapReport, setSwapReport] = useState<ShiftSwapHistoryReport | null>(null);
   const [leaveReport, setLeaveReport] = useState<LeaveAnalysisReport | null>(null);
+  const [manpower, setManpower] = useState<{ calculatedAt: string | null; rows: ManpowerRow[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
     setError(null);
-    Promise.all([reportsApi.shiftSwapHistory(month, year), reportsApi.leaveAnalysis(year)])
-      .then(([swap, leave]) => {
+    Promise.all([reportsApi.shiftSwapHistory(month, year), reportsApi.leaveAnalysis(year), overtimeApi.manpower(month, year)])
+      .then(([swap, leave, manpowerReport]) => {
+        setManpower(manpowerReport);
         setSwapReport(swap);
         setLeaveReport(leave);
       })
@@ -57,7 +66,7 @@ export default function ReportsPage() {
 
   return (
     <div>
-      <PageHeader title="รายงาน" description="สรุปการแลกเวร (FR-R07) และวิเคราะห์การลาหยุด (FR-R08)" />
+      <PageHeader title="รายงาน" description="กำลังคนเทียบแผนกับจริง การแลกเวร และการลาหยุด" />
 
       <div className="mb-4 flex gap-2">
         <select className={`${inputClass} max-w-[160px]`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
@@ -81,6 +90,48 @@ export default function ReportsPage() {
         <Spinner />
       ) : (
         <div className="space-y-8">
+          <section>
+            <h2 className="mb-3 text-base font-semibold">
+              กำลังคนตามแผนเทียบกับที่ขึ้นเวรจริง — {THAI_MONTHS[month - 1]} {year}
+            </h2>
+            {!manpower || manpower.rows.length === 0 ? (
+              <p className="text-sm text-gray-500">ยังไม่มีข้อมูล ต้องคำนวณ OT ของเดือนนี้ก่อน</p>
+            ) : (
+              <Card className="overflow-x-auto p-0">
+                <table className="w-full min-w-[640px] text-sm">
+                  <thead className="bg-gray-50 text-gray-600">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-medium">หอผู้ป่วย</th>
+                      <th className="px-3 py-2 text-left font-medium">ตำแหน่ง</th>
+                      <th className="px-3 py-2 text-right font-medium">คน (จริง/แผน)</th>
+                      <th className="px-3 py-2 text-right font-medium">เวร (จริง/แผน)</th>
+                      <th className="px-3 py-2 text-right font-medium">ต่างกัน (เวร)</th>
+                      <th className="px-3 py-2 text-right font-medium">ชั่วโมง (จริง/แผน)</th>
+                      <th className="px-3 py-2 text-right font-medium">ต่างกัน (ชม.)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="tabular-nums">
+                    {manpower.rows.map((r) => (
+                      <tr key={`${r.wardName}-${r.positionLevel}`} className="border-t border-gray-100">
+                        <td className="px-3 py-2">{r.wardName}</td>
+                        <td className="px-3 py-2">{r.positionLevel}</td>
+                        <td className="px-3 py-2 text-right">{r.actualPeople}/{r.plannedPeople}</td>
+                        <td className="px-3 py-2 text-right">{r.actualShifts}/{r.plannedShifts}</td>
+                        <td className={`px-3 py-2 text-right ${r.varianceShifts < 0 ? 'text-risk-critical' : ''}`}>
+                          {r.varianceShifts}
+                        </td>
+                        <td className="px-3 py-2 text-right">{r.actualHours}/{r.plannedHours}</td>
+                        <td className={`px-3 py-2 text-right ${r.varianceHours < 0 ? 'text-risk-critical' : ''}`}>
+                          {r.varianceHours}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Card>
+            )}
+          </section>
+
           <section>
             <h2 className="mb-3 text-base font-semibold">ประวัติการแลกเวร — {THAI_MONTHS[month - 1]} {year}</h2>
             {!swapReport || swapReport.total === 0 ? (
