@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -248,6 +249,8 @@ export class AuthService {
     const refreshToken = this.jwt.sign(payload, {
       secret: this.config.get<string>('JWT_REFRESH_SECRET'),
       expiresIn: refreshExpiresIn,
+      // เข้าระบบสองครั้งในวินาทีเดียวกันต้องได้ token คนละตัว ไม่เช่นนั้น tokenHash ชนกัน
+      jwtid: randomUUID(),
     });
 
     await this.prisma.refreshToken.create({
