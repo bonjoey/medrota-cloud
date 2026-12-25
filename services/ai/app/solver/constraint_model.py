@@ -111,9 +111,12 @@ class HardConstraintBuilder:
             return
         for u in self.users:
             for d in self.days:
-                if self._in_resolve_window(d):
-                    continue
                 fixed_code = self.fixed_by_user_date.get((u, d))
+                if self._in_resolve_window(d):
+                    if self.request.keep_assigned_in_window and fixed_code:
+                        lit = self._assume("FIXED_ASSIGNMENT_PIN", f"{u} มีเวรเดิม '{fixed_code}' วันที่ {d.isoformat()} ที่ต้องคงไว้")
+                        self.model.Add(self.x[(u, d, fixed_code)] == 1).OnlyEnforceIf(lit)
+                    continue
                 lit = self._assume(
                     "FIXED_ASSIGNMENT_PIN",
                     f"{u} มีเวรเดิม '{fixed_code or 'วันว่าง'}' ที่ถูกตรึงไว้ในวันที่ {d.isoformat()} "
@@ -121,6 +124,16 @@ class HardConstraintBuilder:
                 )
                 for sc in self.shift_codes:
                     self.model.Add(self.x[(u, d, sc)] == (1 if sc == fixed_code else 0)).OnlyEnforceIf(lit)
+
+    def add_replacement_cap(self) -> None:
+        """หาคนแทน: จำนวนคนต่อเวรในช่วงนั้นต้องไม่เกินของเดิม ไม่เช่นนั้นเป้าหมายกระจายงานจะดึงคนเข้ามาเกินจำเป็น"""
+        if not self.request.keep_assigned_in_window:
+            return
+        planned = {(n.date, n.shift_type_code): n.rn + n.pn + n.na for n in self.request.required_fte}
+        for d in self.days:
+            if self._in_resolve_window(d):
+                for sc in self.shift_codes:
+                    self.model.Add(sum(self.x[(u, d, sc)] for u in self.users) <= planned.get((d, sc), 0))
 
     @staticmethod
     def _month_days(year: int, month: int) -> list[date]:
@@ -271,6 +284,7 @@ class HardConstraintBuilder:
         self.add_max_consecutive_shift_type()
         self.add_min_rest_between_shifts()
         self.add_fixed_assignment_pins()
+        self.add_replacement_cap()
 
 
 def _night_shift_counts(builder: HardConstraintBuilder, solver: cp_model.CpSolver) -> dict[str, int]:

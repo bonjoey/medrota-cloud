@@ -27,6 +27,7 @@ const META: Record<string, Meta> = {
   OVERTIME_DISPUTED: { icon: ClockIcon, priority: 'high', href: () => '/overtime' },
   OVERTIME_REVIEW: { icon: ClockIcon, priority: 'normal', href: (r) => (r ? '/overtime' : '/my-overtime') },
   OVERTIME_APPROVED: { icon: ClockIcon, priority: 'low', href: () => '/my-overtime' },
+  SCHEDULE_CHANGED: { icon: CalendarDaysIcon, priority: 'high', href: () => '/my-schedule' },
   LEAVE_REQUEST: { icon: CalendarDaysIcon, priority: 'normal', href: () => '/leaves' },
   LEAVE_DECISION: { icon: CalendarDaysIcon, priority: 'normal', href: () => '/leaves' },
   SWAP_REQUEST: { icon: ArrowsRightLeftIcon, priority: 'normal', href: () => '/shift-swaps' },

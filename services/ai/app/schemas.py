@@ -63,6 +63,7 @@ class ScheduleSuggestRequest(BaseModel):
     resolve_window เพื่อทำ Incremental Re-solve (จัดใหม่เฉพาะช่วงที่ได้รับผลกระทบ)
     ถ้าไม่ส่ง resolve_window มาด้วย ฟิลด์นี้จะถูกเมิน (ถือเป็นการจัดใหม่ทั้งเดือนตามปกติ)"""
     resolve_window: ResolveWindow | None = None
+    keep_assigned_in_window: bool = False  # หาคนแทนผู้ลา: คนที่มีเวรในช่วงนั้นอยู่แล้วต้องได้เวรเดิม เติมได้เฉพาะที่ว่าง
     required_fte: list[RequiredFte] = []  # จาก FR-AI02 — Hard Constraint เพิ่มจากขั้นต่ำใน rules
     max_hours_per_month: int | None = None  # FR-A05
     fatigue_scores: dict[str, float] = {}  # user_id -> score ล่าสุด (Soft Constraint วงจรปิด)

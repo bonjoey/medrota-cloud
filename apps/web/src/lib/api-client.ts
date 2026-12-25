@@ -579,7 +579,17 @@ export interface LeaveRequestRecord {
   decidedAt?: string | null;
   rejectionReason?: string | null;
   incrementalResolveJobId?: string | null;
+  /** อนุมัติแล้วแต่ผู้ลายังมีเวรค้างในตาราง (มีเฉพาะมุมมองผู้อนุมัติ) */
+  needsReplacement?: boolean;
   createdAt: string;
+}
+
+export interface LeaveReplacement {
+  aiJobId: string;
+  status: AiJobStatus;
+  explanation: string | null;
+  added: Array<{ fullName: string; date: string; shiftName: string }>;
+  removed: Array<{ fullName: string; date: string; shiftName: string }>;
 }
 
 export const leavesApi = {
@@ -591,6 +601,8 @@ export const leavesApi = {
     return get<LeaveRequestRecord[]>(`/leaves${qs ? `?${qs}` : ''}`);
   },
   get: (id: string) => get<LeaveRequestRecord>(`/leaves/${id}`),
+  findReplacement: (id: string) => post<{ aiJobId: string }>(`/leaves/${id}/replacement`),
+  replacement: (id: string) => get<LeaveReplacement>(`/leaves/${id}/replacement`),
   create: (data: {
     leaveType: LeaveType;
     startDate: string;

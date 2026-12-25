@@ -14,7 +14,8 @@ import { randomBytes, scryptSync } from 'crypto';
 import { THAI_HOLIDAYS } from '../src/holidays/thai-holidays';
 import { qualityFlag } from '../src/attendance/attendance-file.parser';
 import { dateFromKey, zonedDateKey, zonedToUtc } from '../src/common/utils/zoned-time.util';
-import { attendanceCsv, censusCsv, generateAttendance, generateCensus, generateRoster, keyOf, Person, ShiftCode, WARDS } from './demo-data';
+import { attendanceCsv, censusCsv, generateAttendance, generateCensus, generateRoster, keyOf, Person, WARDS } from './demo-data';
+import { staffNeed } from './staff-need';
 
 const TZ = 'Asia/Bangkok';
 const FIRST = ['กมล', 'ขวัญใจ', 'จารุวรรณ', 'ชนิดา', 'ณัฐธิดา', 'ดวงใจ', 'ทิพวรรณ', 'นันทนา', 'บุษบา', 'ปวีณา', 'พรทิพย์', 'ภัทรา', 'มาลี', 'รุ่งนภา', 'ลัดดา', 'วรรณา', 'ศศิธร', 'สายใจ', 'อัมพร', 'อุไร'];
@@ -31,18 +32,6 @@ function parseWall(value: string): Date | null {
   const [day, time] = value.split(' ');
   const [h, m] = time.split(':').map(Number);
   return zonedToUtc(day, h * 60 + m, TZ);
-}
-
-function staffNeed(w: (typeof WARDS)[number]) {
-  return Object.fromEntries(
-    Object.entries(w.ratio).map(([code, ratio]) => {
-      const total = Math.max(2, Math.ceil(w.base / ratio));
-      const RN = Math.min(total, Math.ceil((total * w.mix[0]) / 100));
-      const rest = total - RN;
-      const PN = Math.round((rest * w.mix[1]) / Math.max(1, w.mix[1] + w.mix[2]));
-      return [code, { RN, PN, NA: rest - PN }];
-    }),
-  ) as Record<ShiftCode, { RN: number; PN: number; NA: number }>;
 }
 
 function monthsBack(todayKey: string, n: number) {

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpsertAssignmentDto } from './dto/upsert-assignment.dto';
+import { nameViolations } from '../common/utils/staff-names.util';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchApprovedLeavesPayload } from '../common/utils/approved-leaves.util';
@@ -327,7 +328,7 @@ export class SchedulesService {
       approved_leaves: approvedLeaves,
     });
 
-    return result;
+    return nameViolations(this.prisma, actor.hospitalId, result);
   }
 
   // -------------------------------------------------------------------------

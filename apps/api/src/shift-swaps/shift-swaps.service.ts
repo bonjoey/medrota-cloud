@@ -1,3 +1,4 @@
+import { nameViolations } from '../common/utils/staff-names.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -146,7 +147,7 @@ export class ShiftSwapsService {
 
     const dedupedRules = preferWardSpecificRules(rules);
 
-    return this.aiServiceClient.checkConflicts({
+    const result = await this.aiServiceClient.checkConflicts({
       hospital_id: actor.hospitalId,
       ward_id: schedule.wardId,
       month: schedule.month,
@@ -172,6 +173,7 @@ export class ShiftSwapsService {
       })),
       approved_leaves: approvedLeaves,
     });
+    return nameViolations(this.prisma, actor.hospitalId, result);
   }
 
   private async getSwapOrThrow(id: string, actor: CurrentUserPayload) {

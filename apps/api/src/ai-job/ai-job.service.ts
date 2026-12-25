@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { PositionLevel } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { AiQueueService } from './ai-queue.service';
@@ -8,6 +9,8 @@ import { assertWardScope, preferWardSpecificRules } from '../common/utils/schedu
 import { fetchForecastDemand } from '../forecast/forecast-demand.util';
 import { fetchPriorFatigueScores } from '../fatigue/fatigue-scores.util';
 import { dateFromKey, dateKeyOf, monthRange } from '../common/utils/zoned-time.util';
+import { withStaffNames } from '../common/utils/staff-names.util';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 
 interface AssignmentExplanation {
@@ -30,6 +33,19 @@ interface ScheduleSuggestResult {
   solve_time_seconds: number;
 }
 
+/** จำนวนคนต่อเวรแยกระดับของตารางปัจจุบัน ในรูปแบบ required_fte ของ services/ai */
+function currentStaffing(rows: Array<{ date: Date; shiftType: { code: string }; user: { positionLevel: PositionLevel } }>) {
+  const counts = new Map<string, { date: string; shift_type_code: string; rn: number; pn: number; na: number }>();
+  for (const r of rows) {
+    const date = dateKeyOf(r.date);
+    const key = `${date}|${r.shiftType.code}`;
+    const need = counts.get(key) ?? { date, shift_type_code: r.shiftType.code, rn: 0, pn: 0, na: 0 };
+    need[r.user.positionLevel.toLowerCase() as 'rn' | 'pn' | 'na'] += 1;
+    counts.set(key, need);
+  }
+  return [...counts.values()];
+}
+
 /**
  * FR-AI01 (MVP 2 Sprint 5): Auto-suggest ตารางเวรด้วย AI
  *
@@ -43,6 +59,7 @@ export class AiJobService {
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
     private readonly aiQueue: AiQueueService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async enqueueScheduleSuggest(dto: CreateScheduleSuggestDto, actor: CurrentUserPayload) {
@@ -94,6 +111,8 @@ export class AiJobService {
     scheduleId: string,
     dto: CreateIncrementalResolveDto,
     actor: CurrentUserPayload,
+    /** หาคนแทนผู้ลาเท่านั้น: คนอื่นได้เวรเดิม และจำนวนคนต่อเวรต้องไม่ลดลง */
+    replaceOnly = false,
   ) {
     const schedule = await this.prisma.schedule.findFirst({
       where: { id: scheduleId, hospitalId: actor.hospitalId },
@@ -117,11 +136,15 @@ export class AiJobService {
       this.buildSuggestPayload(schedule.wardId, schedule.month, schedule.year, actor),
       this.prisma.scheduleAssignment.findMany({
         where: { scheduleId },
-        include: { shiftType: true },
+        include: { shiftType: true, user: { select: { positionLevel: true } } },
       }),
     ]);
 
-    const fixedAssignments = existingAssignments.map((a) => ({
+    // คนที่ลาอนุมัติแล้วขึ้นเวรไม่ได้อยู่ดี ถ้ายังตรึงเวรเดิมไว้ ตัวจัดเวรจะหาคำตอบไม่ได้เลย
+    const onLeave = (userId: string, date: string) =>
+      basePayload.approved_leaves.some((l) => l.user_id === userId && l.start_date <= date && l.end_date >= date);
+    const staying = existingAssignments.filter((a) => !onLeave(a.userId, dateKeyOf(a.date)));
+    const fixedAssignments = staying.map((a) => ({
       assignment_id: a.id,
       user_id: a.userId,
       date: a.date.toISOString().slice(0, 10),
@@ -132,6 +155,14 @@ export class AiJobService {
       ...basePayload,
       fixed_assignments: fixedAssignments,
       resolve_window: { start_date: dto.startDate, end_date: dto.endDate },
+      ...(replaceOnly
+        ? {
+            keep_assigned_in_window: true,
+            required_fte: currentStaffing(
+              existingAssignments.filter((a) => dateKeyOf(a.date) >= dto.startDate && dateKeyOf(a.date) <= dto.endDate),
+            ),
+          }
+        : {}),
     };
 
     const aiJob = await this.prisma.aiJob.create({
@@ -172,6 +203,104 @@ export class AiJobService {
     return aiJob;
   }
 
+  /** เทียบผลจัดเวรแทนกับตารางปัจจุบัน เฉพาะช่วงที่ขอให้จัดใหม่ */
+  async incrementalDiff(aiJobId: string, actor: CurrentUserPayload) {
+    const aiJob = await this.getStatus(aiJobId, actor);
+    const payload = aiJob.requestPayload as unknown as { month: number; year: number; resolve_window: { start_date: string; end_date: string } };
+    const window = payload.resolve_window;
+    const schedule = await this.prisma.schedule.findUniqueOrThrow({
+      where: { wardId_month_year: { wardId: aiJob.wardId as string, month: payload.month, year: payload.year } },
+      include: {
+        assignments: {
+          where: { date: { gte: dateFromKey(window.start_date), lte: dateFromKey(window.end_date) } },
+          include: { shiftType: true, user: { select: { fullName: true } } },
+        },
+      },
+    });
+    if (aiJob.status !== 'SUCCEEDED') {
+      const reason = (aiJob.infeasibleReason as { explanation?: string } | null)?.explanation;
+      const [explanation] = reason ? await withStaffNames(this.prisma, actor.hospitalId, [reason]) : [null];
+      return { schedule, status: aiJob.status, explanation, added: [], removed: [] };
+    }
+    const wanted = (aiJob.resultPayload as unknown as ScheduleSuggestResult).assignments.filter(
+      (a) => a.date >= window.start_date && a.date <= window.end_date,
+    );
+    const key = (userId: string, date: string, code: string) => `${userId}|${date}|${code}`;
+    const current = new Set(schedule.assignments.map((a) => key(a.userId, dateKeyOf(a.date), a.shiftType.code)));
+    const target = new Set(wanted.map((a) => key(a.user_id, a.date, a.shift_type_code)));
+    const added = wanted.filter((a) => !current.has(key(a.user_id, a.date, a.shift_type_code)));
+    const removed = schedule.assignments.filter((a) => !target.has(key(a.userId, dateKeyOf(a.date), a.shiftType.code)));
+    const [people, shiftTypes] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: added.map((a) => a.user_id) } }, select: { id: true, fullName: true } }),
+      this.prisma.shiftType.findMany({ where: { hospitalId: actor.hospitalId } }),
+    ]);
+    const shiftOf = new Map(shiftTypes.map((s) => [s.code, s]));
+    return {
+      schedule,
+      status: aiJob.status,
+      explanation: null,
+      added: added.map((a) => ({
+        userId: a.user_id,
+        fullName: people.find((p) => p.id === a.user_id)?.fullName ?? '',
+        date: a.date,
+        shiftTypeId: shiftOf.get(a.shift_type_code)!.id,
+        shiftName: shiftOf.get(a.shift_type_code)!.name,
+        reasons: a.reasons,
+      })),
+      removed: removed.map((a) => ({ assignmentId: a.id, userId: a.userId, fullName: a.user.fullName, date: dateKeyOf(a.date), shiftName: a.shiftType.name })),
+    };
+  }
+
+  /** นำผลจัดเวรแทนไปใช้ แก้เฉพาะช่องที่ต่างในช่วงนั้น จึงใช้กับตารางที่ประกาศแล้วได้ */
+  private async applyIncremental(aiJobId: string, createdAt: Date, actor: CurrentUserPayload) {
+    const { schedule, added, removed } = await this.incrementalDiff(aiJobId, actor);
+    const changedSince = await this.prisma.scheduleChangeLog.count({ where: { scheduleId: schedule.id, createdAt: { gt: createdAt } } });
+    if (changedSince > 0) throw new ConflictException('ตารางเวรถูกแก้หลังจากระบบคำนวณ กรุณากด "หาคนแทน" ใหม่');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.scheduleAssignment.deleteMany({ where: { id: { in: removed.map((r) => r.assignmentId) } } });
+      await tx.scheduleAssignment.createMany({
+        data: added.map((a) => ({
+          scheduleId: schedule.id,
+          userId: a.userId,
+          shiftTypeId: a.shiftTypeId,
+          date: dateFromKey(a.date),
+          explanation: { reasons: a.reasons } as object,
+        })),
+      });
+      await tx.scheduleChangeLog.create({
+        data: {
+          scheduleId: schedule.id,
+          changedById: actor.userId,
+          changeType: 'INCREMENTAL_RESOLVE',
+          afterJson: { aiJobId, added: added.length, removed: removed.length } as object,
+        },
+      });
+    });
+    await this.auditLog.record({
+      hospitalId: actor.hospitalId,
+      actorId: actor.userId,
+      actorRole: actor.role,
+      action: 'AI_INCREMENTAL_APPLY',
+      entityType: 'Schedule',
+      entityId: schedule.id,
+      afterJson: { aiJobId, added: added.length, removed: removed.length },
+    });
+    if (schedule.status === 'PUBLISHED') {
+      await this.notifications.createMany(
+        added.map((a) => ({
+          userId: a.userId,
+          category: 'SCHEDULE_CHANGED',
+          title: 'คุณได้รับเวรเพิ่ม',
+          body: `${a.shiftName} วันที่ ${a.date} แทนผู้ที่ลา`,
+          relatedEntityType: 'Schedule',
+          relatedEntityId: schedule.id,
+        })),
+      );
+    }
+    return this.prisma.schedule.findUnique({ where: { id: schedule.id } });
+  }
+
   async applySuggestion(aiJobId: string, actor: CurrentUserPayload) {
     const aiJob = await this.getStatus(aiJobId, actor);
     if (aiJob.status !== 'SUCCEEDED') {
@@ -183,6 +312,7 @@ export class AiJobService {
       throw new BadRequestException('AiJob นี้ไม่ได้ผูกกับ Ward ใด ๆ');
     }
     assertWardScope(aiJob.wardId, actor);
+    if (aiJob.jobType === 'INCREMENTAL_RESOLVE') return this.applyIncremental(aiJobId, aiJob.createdAt, actor);
 
     const requestPayload = aiJob.requestPayload as unknown as { month: number; year: number };
     const result = aiJob.resultPayload as unknown as ScheduleSuggestResult;
@@ -251,7 +381,7 @@ export class AiJobService {
         data: {
           scheduleId: scheduleRow.id,
           changedById: actor.userId,
-          changeType: aiJob.jobType === 'INCREMENTAL_RESOLVE' ? 'INCREMENTAL_RESOLVE' : 'AI_RESOLVE',
+          changeType: 'AI_RESOLVE',
           afterJson: { aiJobId: aiJob.id, assignmentCount: rows.length } as object,
         },
       });
