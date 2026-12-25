@@ -483,7 +483,7 @@ export const reportsApi = {
 /** FR-AI01 (MVP 2 Sprint 5): Auto-suggest ตารางเวรด้วย AI — รันแบบ Asynchronous Job Queue */
 export const aiJobsApi = {
   enqueueScheduleSuggest: (data: { wardId: string; month: number; year: number; useForecast?: boolean }) =>
-    post<{ aiJobId: string; status: AiJobStatus; usesForecast: boolean }>('/ai-jobs/schedule-suggest', data),
+    post<{ aiJobId: string; status: AiJobStatus; usesForecast: boolean; shiftsWithoutRequirement: string[] }>('/ai-jobs/schedule-suggest', data),
   getStatus: (id: string) => get<AiJob>(`/ai-jobs/${id}`),
   apply: (id: string) => post<Schedule>(`/ai-jobs/${id}/apply`),
 };

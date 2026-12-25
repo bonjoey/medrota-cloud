@@ -102,6 +102,7 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
   const med1 = wardOf('MED1');
   await tx.user.createMany({
     data: [
+      { ...base, employeeCode: 'UAT-SUPER', fullName: 'ทดสอบ ผู้ดูแลระบบ', role: 'SUPER_ADMIN' },
       { ...base, employeeCode: 'UAT-ADMIN', fullName: 'ทดสอบ ผู้ดูแลหอผู้ป่วย', role: 'WARD_ADMIN' },
       { ...base, employeeCode: 'UAT-NEW', fullName: 'ทดสอบ พนักงานใหม่', role: 'NURSE', primaryWardId: med1, mustChangePassword: true },
       { ...base, employeeCode: 'UAT-LEAVE', fullName: 'ทดสอบ วันลาใกล้หมด', role: 'NURSE', primaryWardId: med1, annualLeaveBalance: 1, sickLeaveBalance: 30, personalLeaveBalance: 3 },
@@ -240,7 +241,7 @@ async function main() {
     console.log(`สร้างข้อมูล UAT เสร็จ ตารางเวรเดือน ${r.month}/${r.year + 543}`);
     console.log(`- ลาพักผ่อนรออนุมัติ: MED1-03 วันที่ ${r.vacationDay}   ลาฉุกเฉินรออนุมัติ: MED1-04 วันที่ ${r.emergencyDay}`);
     console.log(`- แลกเวรรอ MED1-02 ตอบรับ (ผู้ขอ ${r.incoming}) และอีกคำขอรอ MED1-01 อนุมัติ`);
-    console.log('- บัญชีเพิ่ม: UAT-ADMIN, UAT-NEW, UAT-LEAVE, UAT-TIME');
+    console.log('- บัญชีเพิ่ม: UAT-SUPER, UAT-ADMIN, UAT-NEW, UAT-LEAVE, UAT-TIME');
   } finally {
     await prisma.$disconnect();
   }

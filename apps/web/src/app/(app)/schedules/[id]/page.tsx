@@ -86,6 +86,7 @@ export default function ScheduleDetailPage() {
   const [applyingAiJob, setApplyingAiJob] = useState(false);
   const [useForecast, setUseForecast] = useState(true);
   const [forecastUsed, setForecastUsed] = useState(false);
+  const [unstaffedShifts, setUnstaffedShifts] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -223,13 +224,14 @@ export default function ScheduleDetailPage() {
     setAiJobError(null);
     setExplainCell(null);
     try {
-      const { aiJobId, status, usesForecast } = await aiJobsApi.enqueueScheduleSuggest({
+      const { aiJobId, status, usesForecast, shiftsWithoutRequirement } = await aiJobsApi.enqueueScheduleSuggest({
         wardId: schedule!.wardId,
         month: schedule!.month,
         year: schedule!.year,
         useForecast,
       });
       setForecastUsed(usesForecast);
+      setUnstaffedShifts(shiftsWithoutRequirement);
       setAiJob({ id: aiJobId, jobType: 'SCHEDULE_SUGGEST', status });
     } catch (err) {
       setAiJobError(err instanceof ApiError ? err.message : 'ขอให้ AI จัดเวรไม่สำเร็จ');
@@ -424,8 +426,17 @@ export default function ScheduleDetailPage() {
       )}
 
       {/* FR-AI01 (MVP 2 Sprint 5): สถานะงาน AI + Preview Overlay + Quality Metrics */}
+      {!aiJob && aiJobError && <Alert kind="error">{aiJobError}</Alert>}
       {aiJob && (
         <Card className="mb-4">
+          {unstaffedShifts.length > 0 && aiJob.status !== 'FAILED' && (
+            <div className="mb-3">
+              <Alert kind="error">
+                ยังไม่ได้กำหนดจำนวนคนที่ต้องใช้ของ{unstaffedShifts.join(' และ')} ตารางที่ได้อาจไม่มีคนขึ้นเวรนี้
+                ให้กดคาดการณ์กำลังคนของหอนี้ก่อน หรือตั้งกฎจำนวนขั้นต่ำต่อเวร แล้วให้ AI จัดใหม่
+              </Alert>
+            </div>
+          )}
           {aiJobError && <Alert kind="error">{aiJobError}</Alert>}
 
           {(aiJob.status === 'QUEUED' || aiJob.status === 'RUNNING') && (
