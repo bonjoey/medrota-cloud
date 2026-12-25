@@ -38,6 +38,18 @@ export class LeavesController {
   }
 
   @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
+  @Post(':id/replacement')
+  requestReplacement(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
+    return this.leavesService.requestReplacement(id, actor);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
+  @Get(':id/replacement')
+  replacement(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
+    return this.leavesService.replacement(id, actor);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
   @Post(':id/approve')
   approve(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
     return this.leavesService.approve(id, actor);

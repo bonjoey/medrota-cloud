@@ -1,3 +1,4 @@
+import { dateFromKey, dateKeyOf, zonedDateKey } from '../common/utils/zoned-time.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { LeaveType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,17 +23,6 @@ function diffDaysInclusive(start: Date, end: Date): number {
 }
 
 /** เดือน/ปีปฏิทินทุกเดือนที่ช่วง [start,end] คาบเกี่ยว (รองรับลาคาบเกี่ยว 2 เดือน) */
-function overlappingMonths(start: Date, end: Date): Array<{ month: number; year: number }> {
-  const result: Array<{ month: number; year: number }> = [];
-  const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
-  const last = new Date(end.getFullYear(), end.getMonth(), 1);
-  while (cursor <= last) {
-    result.push({ month: cursor.getMonth() + 1, year: cursor.getFullYear() });
-    cursor.setMonth(cursor.getMonth() + 1);
-  }
-  return result;
-}
-
 /**
  * FR-U04, FR-A13, BP-03 (MVP 3 Sprint 9): คำขอลา
  *
@@ -212,11 +202,14 @@ export class LeavesService {
       where.userId = query.userId;
     }
 
-    return this.prisma.leaveRequest.findMany({
+    const leaves = await this.prisma.leaveRequest.findMany({
       where,
       include: { user: { select: { id: true, fullName: true, employeeCode: true, primaryWardId: true } } },
       orderBy: { createdAt: 'desc' },
     });
+    if (actor.role === 'NURSE') return leaves.map((l) => ({ ...l, needsReplacement: false }));
+    const open = await Promise.all(leaves.map((l) => (l.status === 'APPROVED' ? this.openShifts(l) : [])));
+    return leaves.map((l, i) => ({ ...l, needsReplacement: open[i].length > 0 }));
   }
 
   async findOne(id: string, actor: CurrentUserPayload) {
@@ -265,11 +258,9 @@ export class LeavesService {
     });
 
     let incrementalResolveJobId: string | null = null;
-    if (leave.isEmergency && leave.user.primaryWardId) {
-      incrementalResolveJobId = await this.triggerIncrementalResolve(leave, actor);
-      if (incrementalResolveJobId) {
-        await this.prisma.leaveRequest.update({ where: { id }, data: { incrementalResolveJobId } });
-      }
+    if (leave.isEmergency) {
+      // การอนุมัติลาต้องไม่ล้มเพราะ AI ไม่พร้อม หัวหน้ากด "หาคนแทน" ซ้ำเองได้
+      incrementalResolveJobId = await this.startReplacement(leave, actor).catch(() => null);
     }
 
     await this.notifications.create({
@@ -277,7 +268,7 @@ export class LeavesService {
       category: 'LEAVE_DECISION',
       title: 'คำขอลาได้รับการอนุมัติ',
       body: incrementalResolveJobId
-        ? 'คำขอลาของคุณได้รับการอนุมัติแล้ว ระบบกำลังจัดเวรทดแทนให้อัตโนมัติ'
+        ? 'คำขอลาของคุณได้รับการอนุมัติแล้ว ระบบกำลังหาคนแทนให้หัวหน้าตรวจ'
         : 'คำขอลาของคุณได้รับการอนุมัติแล้ว',
       relatedEntityType: 'LeaveRequest',
       relatedEntityId: id,
@@ -293,45 +284,52 @@ export class LeavesService {
       afterJson: { status: 'APPROVED', incrementalResolveJobId },
     });
 
-    return updated;
+    return { ...updated, incrementalResolveJobId };
   }
 
-  /** BP-03 EX-2: ลาฉุกเฉินที่อนุมัติแล้ว → สั่ง Incremental Re-solve ทันทีถ้ามีตารางเวรของ
-   * Ward/เดือนนั้นอยู่แล้ว (ข้ามเงียบ ๆ ถ้ายังไม่มีตารางเวร เพราะไม่มีอะไรให้จัดใหม่) */
-  private async triggerIncrementalResolve(
-    leave: { startDate: Date; endDate: Date; user: { primaryWardId: string | null } },
+  /** เวรของผู้ลาที่ยังค้างในตารางตั้งแต่วันนี้ไป (ตารางเดือนแรกที่เจอ) */
+  private async openShifts(leave: { userId: string; startDate: Date; endDate: Date }) {
+    const today = dateFromKey(zonedDateKey(new Date(), 'Asia/Bangkok'));
+    const rows = await this.prisma.scheduleAssignment.findMany({
+      where: { userId: leave.userId, date: { gte: leave.startDate > today ? leave.startDate : today, lte: leave.endDate } },
+      orderBy: { date: 'asc' },
+      select: { scheduleId: true, date: true },
+    });
+    return rows.filter((r) => r.scheduleId === rows[0].scheduleId);
+  }
+
+  /** BP-03: หาคนแทนผู้ลา คืน null ถ้าไม่มีเวรค้าง */
+  private async startReplacement(
+    leave: { id: string; userId: string; startDate: Date; endDate: Date; user: { primaryWardId: string | null } },
     actor: CurrentUserPayload,
   ): Promise<string | null> {
-    const wardId = leave.user.primaryWardId;
-    if (!wardId) return null;
+    const shifts = await this.openShifts(leave);
+    if (shifts.length === 0) return null;
+    const { aiJobId } = await this.aiJobService.enqueueIncrementalResolve(
+      shifts[0].scheduleId,
+      { startDate: dateKeyOf(shifts[0].date), endDate: dateKeyOf(shifts[shifts.length - 1].date), reason: 'หาคนแทนผู้ลา (BP-03)' },
+      { ...actor, wardId: actor.wardId ?? leave.user.primaryWardId },
+      true,
+    );
+    await this.prisma.leaveRequest.update({ where: { id: leave.id }, data: { incrementalResolveJobId: aiJobId } });
+    return aiJobId;
+  }
 
-    let lastJobId: string | null = null;
-    for (const { month, year } of overlappingMonths(leave.startDate, leave.endDate)) {
-      const schedule = await this.prisma.schedule.findUnique({ where: { wardId_month_year: { wardId, month, year } } });
-      if (!schedule) continue;
+  async requestReplacement(id: string, actor: CurrentUserPayload) {
+    const leave = await this.getLeaveOrThrow(id, actor);
+    if (leave.status !== 'APPROVED') throw new ConflictException('หาคนแทนได้เฉพาะคำขอลาที่อนุมัติแล้ว');
+    const aiJobId = await this.startReplacement(leave, actor);
+    if (!aiJobId) throw new ConflictException('ไม่มีเวรของผู้ลาค้างในตารางแล้ว');
+    return { aiJobId };
+  }
 
-      const monthStart = new Date(year, month - 1, 1);
-      const monthEnd = new Date(year, month, 0);
-      const windowStart = leave.startDate > monthStart ? leave.startDate : monthStart;
-      const windowEnd = leave.endDate < monthEnd ? leave.endDate : monthEnd;
-
-      try {
-        const result = await this.aiJobService.enqueueIncrementalResolve(
-          schedule.id,
-          {
-            startDate: windowStart.toISOString().slice(0, 10),
-            endDate: windowEnd.toISOString().slice(0, 10),
-            reason: 'อนุมัติลาฉุกเฉิน — จัดเวรทดแทนอัตโนมัติ (BP-03 EX-2)',
-          },
-          { ...actor, wardId: actor.wardId ?? wardId },
-        );
-        lastJobId = result.aiJobId;
-      } catch {
-        // ไม่ควรให้การอนุมัติลาล้มเหลวเพราะ AI Service ไม่พร้อมใช้งานชั่วคราว — ปล่อยให้ Admin
-        // สั่ง Incremental Re-solve เองทีหลังผ่านหน้าตารางเวรได้เสมอ
-      }
-    }
-    return lastJobId;
+  async replacement(id: string, actor: CurrentUserPayload) {
+    const leave = await this.getLeaveOrThrow(id, actor);
+    if (!leave.incrementalResolveJobId) throw new NotFoundException('ยังไม่ได้สั่งหาคนแทน');
+    const { status, explanation, added, removed } = await this.aiJobService.incrementalDiff(leave.incrementalResolveJobId, actor);
+    const slim = (rows: Array<{ fullName: string; date: string; shiftName: string }>) =>
+      rows.map(({ fullName, date, shiftName }) => ({ fullName, date, shiftName }));
+    return { aiJobId: leave.incrementalResolveJobId, status, explanation, added: slim(added), removed: slim(removed) };
   }
 
   async reject(id: string, dto: RejectLeaveRequestDto, actor: CurrentUserPayload) {

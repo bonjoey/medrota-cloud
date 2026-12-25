@@ -4,6 +4,7 @@ import { AiJobController } from './ai-job.controller';
 import { AiJobService } from './ai-job.service';
 import { AiQueueService } from './ai-queue.service';
 import { AuditLogModule } from '../audit-log/audit-log.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
  * FR-AI01 (MVP 2 Sprint 5): Auto-suggest ตารางเวรด้วย AI แบบ Asynchronous Job Queue
@@ -11,7 +12,7 @@ import { AuditLogModule } from '../audit-log/audit-log.module';
  * ประมวลผล ไม่ผ่าน HTTP เลย ต่างจาก AiServiceModule ที่ใช้สำหรับ Conflict Check แบบ Sync
  */
 @Module({
-  imports: [ConfigModule, AuditLogModule],
+  imports: [ConfigModule, AuditLogModule, NotificationsModule],
   controllers: [AiJobController],
   providers: [AiJobService, AiQueueService],
   exports: [AiJobService, AiQueueService],

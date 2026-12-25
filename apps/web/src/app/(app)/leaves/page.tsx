@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { canApproveLeave } from '@/lib/roles';
 import { ApiError, leavesApi, type LeaveRequestRecord, type LeaveType } from '@/lib/api-client';
+import { ReplacementPanel } from '@/components/replacement-panel';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
@@ -157,7 +158,9 @@ export default function LeavesPage() {
               <h2 className="mb-2 text-sm font-semibold text-gray-600">ประวัติคำขอลาอื่น ๆ</h2>
               <div className="space-y-3">
                 {otherHistory.map((l) => (
-                  <LeaveCard key={l.id} leave={l} busy={false} />
+                  <LeaveCard key={l.id} leave={l} busy={false}>
+                    {l.needsReplacement && <ReplacementPanel leave={l} onApplied={load} />}
+                  </LeaveCard>
                 ))}
               </div>
             </section>
@@ -193,10 +196,12 @@ function LeaveCard({
   leave,
   busy,
   actions,
+  children,
 }: {
   leave: LeaveRequestRecord;
   busy: boolean;
   actions?: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   const understaffed = leave.impactAssessment?.understaffedShifts ?? [];
   return (
@@ -230,6 +235,7 @@ function LeaveCard({
           {actions && <div className="flex gap-2">{actions}</div>}
         </div>
       </div>
+      {children}
     </Card>
   );
 }
