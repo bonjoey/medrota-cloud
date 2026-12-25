@@ -22,6 +22,7 @@ import {
   type UserRecord,
 } from '@/lib/api-client';
 import { Alert, Badge, Button, Card, Spinner } from '@/components/ui';
+import { FatiguePreviewCard } from '@/components/fatigue-preview';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
   DRAFT: 'ร่าง',
@@ -74,6 +75,8 @@ export default function ScheduleDetailPage() {
   const [aiJobError, setAiJobError] = useState<string | null>(null);
   const [explainCell, setExplainCell] = useState<AssignmentExplanation | null>(null);
   const [applyingAiJob, setApplyingAiJob] = useState(false);
+  const [useForecast, setUseForecast] = useState(true);
+  const [forecastUsed, setForecastUsed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -193,11 +196,13 @@ export default function ScheduleDetailPage() {
     setAiJobError(null);
     setExplainCell(null);
     try {
-      const { aiJobId, status } = await aiJobsApi.enqueueScheduleSuggest({
+      const { aiJobId, status, usesForecast } = await aiJobsApi.enqueueScheduleSuggest({
         wardId: schedule!.wardId,
         month: schedule!.month,
         year: schedule!.year,
+        useForecast,
       });
+      setForecastUsed(usesForecast);
       setAiJob({ id: aiJobId, jobType: 'SCHEDULE_SUGGEST', status });
     } catch (err) {
       setAiJobError(err instanceof ApiError ? err.message : 'ขอให้ AI จัดเวรไม่สำเร็จ');
@@ -321,6 +326,12 @@ export default function ScheduleDetailPage() {
             ✨ ให้ AI จัดเวรให้ (Auto-suggest)
           </Button>
         )}
+        {editable && (
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={useForecast} onChange={(e) => setUseForecast(e.target.checked)} />
+            ใช้กำลังคนที่คาดการณ์
+          </label>
+        )}
         <Button variant="ghost" onClick={toggleChangeLogs}>
           {logsOpen ? 'ซ่อนประวัติการแก้ไข' : 'ดูประวัติการแก้ไข'}
         </Button>
@@ -335,6 +346,10 @@ export default function ScheduleDetailPage() {
           </div>
         )}
       </Card>
+
+      {schedule.status !== 'PUBLISHED' && canEditSchedule(user.role) && (
+        <FatiguePreviewCard key={schedule.assignments.map((a) => a.id).join()} scheduleId={schedule.id} />
+      )}
 
       {/* FR-A10: ผลตรวจความขัดแย้ง */}
       {conflictResult && (
@@ -419,6 +434,11 @@ export default function ScheduleDetailPage() {
                   </span>
                 </div>
               </div>
+              <p className="mb-2 text-sm text-gray-600">
+                {forecastUsed
+                  ? 'จัดตามกำลังคนที่คาดการณ์ของเดือนนี้'
+                  : 'จัดตามจำนวนคนขั้นต่ำในกฎ (ไม่ได้ใช้ผลคาดการณ์ หรือผลคาดการณ์ยังไม่ครบทั้งเดือน)'}
+              </p>
               <p className="mb-2 text-xs text-gray-400">
                 ช่องสีม่วงประ (เส้นประ) บนตารางด้านล่างคือข้อเสนอของ AI — คลิกช่องนั้นเพื่อดูเหตุผล
                 แล้วกด &quot;ใช้ผลเสนอนี้&quot; เพื่อบันทึกจริง

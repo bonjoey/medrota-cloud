@@ -169,16 +169,8 @@ class HardConstraintBuilder:
         """
         Hard: จำนวนบุคลากรขั้นต่ำต่อเวร (Nurse-to-Patient Ratio แปลงเป็น FTE แล้ว)
         อ่านจาก rule ruleKey = "MIN_STAFF_PER_SHIFT" parameters {"shiftCode":"NIGHT","min":3}
-        หรือจาก required_fte ถ้า FR-AI02 ส่งมาให้ (ละเอียดกว่า เพราะแยกตามระดับ RN/PN/NA)
+        (กำลังคนจากการคาดการณ์แยกอยู่ที่ add_forecast_demand — ใช้พร้อมกันได้ ค่าที่สูงกว่ามีผล)
         """
-        fte_by_day_shift: dict[tuple[date, str], dict[str, int]] = defaultdict(dict)
-        for rfte in self.request.required_fte:
-            fte_by_day_shift[(rfte.date, rfte.shift_type_code)] = {
-                "RN": rfte.rn,
-                "PN": rfte.pn,
-                "NA": rfte.na,
-            }
-
         for rule in self.request.rules:
             if rule.rule_type.value != "HARD" or rule.rule_key != "MIN_STAFF_PER_SHIFT":
                 continue
@@ -188,12 +180,42 @@ class HardConstraintBuilder:
                 users_on_shift = [self.x[(u, d, shift_code)] for u in self.users if (u, d, shift_code) in self.x]
                 if not users_on_shift:
                     continue
-                required = fte_by_day_shift.get((d, shift_code), {}).get("TOTAL", min_count)
                 lit = self._assume(
                     "MIN_STAFF_PER_SHIFT",
-                    f"เวร {shift_code} วันที่ {d.isoformat()} ต้องมีบุคลากรอย่างน้อย {required} คน",
+                    f"เวร {shift_code} วันที่ {d.isoformat()} ต้องมีบุคลากรอย่างน้อย {min_count} คน",
                 )
-                self.model.Add(sum(users_on_shift) >= required).OnlyEnforceIf(lit)
+                self.model.Add(sum(users_on_shift) >= min_count).OnlyEnforceIf(lit)
+
+    def add_forecast_demand(self) -> None:
+        """Hard (FR-AI02 ขั้นที่ 4): กำลังคนที่คาดการณ์แยกระดับ — ระดับสูงกว่าทำแทนได้ (RN แทน PN/NA, PN แทน NA)"""
+        for need in self.request.required_fte:
+            d, sc = need.date, need.shift_type_code
+            if sc not in self.shift_by_code or d not in self.days or not self._in_resolve_window(d):
+                continue
+            on = {lv: [self.x[(u, d, sc)] for u in self.users if self.user_level[u] == lv] for lv in ("RN", "PN", "NA")}
+            for people, count, label in (
+                (on["RN"], need.rn, "RN"),
+                (on["RN"] + on["PN"], need.rn + need.pn, "RN+PN"),
+                (on["RN"] + on["PN"] + on["NA"], need.rn + need.pn + need.na, "รวมทุกระดับ"),
+            ):
+                if count <= 0:
+                    continue
+                lit = self._assume(
+                    "FORECAST_DEMAND", f"เวร {sc} วันที่ {d.isoformat()} คาดว่าต้องใช้ {label} อย่างน้อย {count} คน"
+                )
+                self.model.Add(sum(people) >= count).OnlyEnforceIf(lit)
+
+    def add_max_monthly_hours(self) -> None:
+        """Hard (FR-A05): ชั่วโมงสูงสุดต่อเดือนที่ตั้งไว้ระดับโรงพยาบาล"""
+        limit = self.request.max_hours_per_month
+        if not limit:
+            return
+        minutes = {sc: round(shift_hours(meta) * 60) for sc, meta in self.shift_by_code.items()}
+        for u in self.users:
+            lit = self._assume("MAX_HOURS_PER_MONTH", f"{u} ต้องทำงานไม่เกิน {limit} ชั่วโมงต่อเดือน")
+            self.model.Add(
+                sum(self.x[(u, d, sc)] * minutes[sc] for d in self.days for sc in self.shift_codes) <= limit * 60
+            ).OnlyEnforceIf(lit)
 
     def add_max_consecutive_shift_type(self) -> None:
         """Hard: จำนวนเวรดึกติดต่อกันไม่เกินเกณฑ์ (ruleKey = MAX_CONSECUTIVE_NIGHT_SHIFTS)"""
@@ -244,6 +266,8 @@ class HardConstraintBuilder:
         self.add_no_double_booking()
         self.add_approved_leave_block()
         self.add_min_staff_per_shift()
+        self.add_forecast_demand()
+        self.add_max_monthly_hours()
         self.add_max_consecutive_shift_type()
         self.add_min_rest_between_shifts()
         self.add_fixed_assignment_pins()
@@ -285,32 +309,13 @@ def _build_pattern_transitions(model: cp_model.CpModel, builder: HardConstraintB
     ต่อเนื่องน้อยกว่าการขึ้นเวรประเภทเดียวกันติดกันหลายวัน (ไม่นับวันหยุดเป็นการเปลี่ยนรูปแบบ)"""
     transitions = []
     for u in builder.users:
-        for i in range(len(builder.days) - 1):
-            d_prev, d_cur = builder.days[i], builder.days[i + 1]
-            codes_prev = [sc for sc in builder.shift_codes if (u, d_prev, sc) in builder.x]
-            codes_cur = [sc for sc in builder.shift_codes if (u, d_cur, sc) in builder.x]
-            if not codes_prev or not codes_cur:
-                continue
-
-            works_prev = model.NewBoolVar(f"works_{u}_{d_prev}")
-            works_cur = model.NewBoolVar(f"works_{u}_{d_cur}")
-            model.Add(sum(builder.x[(u, d_prev, sc)] for sc in codes_prev) == works_prev)
-            model.Add(sum(builder.x[(u, d_cur, sc)] for sc in codes_cur) == works_cur)
-
-            same_code_terms = []
-            for sc in set(codes_prev) & set(codes_cur):
-                b = model.NewBoolVar(f"same_{u}_{d_cur}_{sc}")
-                model.AddMultiplicationEquality(b, [builder.x[(u, d_prev, sc)], builder.x[(u, d_cur, sc)]])
-                same_code_terms.append(b)
-            same_code = model.NewBoolVar(f"samecode_{u}_{d_cur}")
-            if same_code_terms:
-                model.AddMaxEquality(same_code, same_code_terms)
-            else:
-                model.Add(same_code == 0)
-
+        for d_prev, d_cur in zip(builder.days, builder.days[1:]):
+            # ค่านี้ถูก Minimize จึงบังคับทางเดียวพอ: คนละประเภทเวรสองวันติด -> ต้องนับ 1
             transition = model.NewBoolVar(f"transition_{u}_{d_cur}")
-            model.AddBoolAnd([works_prev, works_cur, same_code.Not()]).OnlyEnforceIf(transition)
-            model.AddBoolOr([works_prev.Not(), works_cur.Not(), same_code]).OnlyEnforceIf(transition.Not())
+            for a in builder.shift_codes:
+                others = [builder.x[(u, d_cur, b)] for b in builder.shift_codes if b != a]
+                if others:
+                    model.Add(transition >= builder.x[(u, d_prev, a)] + sum(others) - 1)
             transitions.append(transition)
     return transitions
 
@@ -322,9 +327,8 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
     Input ความต้องการส่วนบุคคลจริงจนกว่าจะถึง Sprint 21 (ส่วนขยาย)"""
     terms = []  # list[(LinearExpr, int weight)]
     night_codes = [sc for sc, meta in builder.shift_by_code.items() if meta.get("crossesMidnight")]
-    # ยังไม่มี Public Holiday Calendar ในระบบ (ไม่มี Model นี้ใน schema.prisma) — ตีความ
-    # "เวรวันหยุด" เป็นเสาร์-อาทิตย์ไปก่อน ต้องปรับเมื่อมีปฏิทินวันหยุดนักขัตฤกษ์จริง
-    holiday_days = [d for d in builder.days if d.weekday() >= 5]
+    public_holidays = set(request.holidays)
+    holiday_days = [d for d in builder.days if d.weekday() >= 5 or d in public_holidays]
 
     for rule in request.rules:
         if rule.rule_type.value != "SOFT" or rule.rule_key not in MODELED_SOFT_RULE_KEYS:
@@ -357,8 +361,42 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
             if transitions:
                 terms.append((sum(transitions), weight))
 
+    terms.extend(_fatigue_terms(builder, request.fatigue_scores, night_codes))
+
+    if request.required_fte:
+        # เมื่อรู้กำลังคนที่ต้องใช้แล้ว ไม่จัดคนเกินจำเป็น และกระจายจำนวนเวรให้ใกล้กัน
+        # (ไม่รวมผู้ที่กำลังได้รับการผ่อนเวร ไม่เช่นนั้นสองเงื่อนไขจะหักล้างกัน)
+        relieved = {u for u, v in request.fatigue_scores.items() if v >= FATIGUE_RELIEF_SCORE}
+        totals = {u: sum(builder.x[(u, d, sc)] for d in builder.days for sc in builder.shift_codes) for u in builder.users}
+        balanced = [t for u, t in totals.items() if u not in relieved]
+        terms.append((sum(totals.values()), 1))
+        if len(balanced) > 1:
+            terms.append((_add_spread_var(model, balanced, len(builder.days), "workload"), 5))
+
     if terms:
         model.Minimize(sum(expr * w for expr, w in terms))
+
+
+FATIGUE_RELIEF_SCORE = 50  # คะแนนตั้งแต่ระดับนี้จึงเริ่มผ่อนเวร
+FATIGUE_RELIEF_DAYS = 14
+
+
+def _fatigue_terms(builder: HardConstraintBuilder, scores: dict[str, float], night_codes: list[str]) -> list:
+    """FR-AI03 ขั้นที่ 3 / BP-05 ขั้นที่ 5 (ปิดวงจร): ผู้ที่สิ้นเดือนก่อนคะแนนสูง ให้เลี่ยงเวรดึกและ
+    ลดจำนวนเวรช่วงต้นเดือน เป็น Soft เท่านั้น — ถ้าคนไม่พอยังจัดให้ได้"""
+    terms = []
+    first_days = builder.days[:FATIGUE_RELIEF_DAYS]
+    for u in builder.users:
+        score = scores.get(u, 0)
+        if score < FATIGUE_RELIEF_SCORE:
+            continue
+        weight = 1 + round((score - FATIGUE_RELIEF_SCORE) / 10)
+        nights = [builder.x[(u, d, nc)] for d in first_days for nc in night_codes]
+        shifts = [builder.x[(u, d, sc)] for d in first_days for sc in builder.shift_codes]
+        if nights:
+            terms.append((sum(nights), weight * 2))
+        terms.append((sum(shifts), weight))
+    return terms
 
 
 def _predicted_ot_hours(builder: HardConstraintBuilder, solver: cp_model.CpSolver) -> float:
@@ -442,25 +480,26 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
     # SHIFT_PATTERN_CONTINUITY ที่ฟังก์ชัน _build_soft_objective ด้านบน)
     _build_soft_objective(model, builder, request)
 
-    model.AddAssumptions(builder.assumption_lits)
-
+    # รอบแรกหาคำตอบโดยบังคับกฎทุกข้อตรง ๆ (Solver ลดรูปโมเดลได้เต็มที่ เร็วกว่าการพก Assumption มาก)
+    # ค่อยใช้ Assumption เมื่อพิสูจน์แล้วว่าหาคำตอบไม่ได้ เพื่อบอกว่ากฎข้อใดขัดกัน (AIP-01)
+    search_model = model.Clone()
+    search_model.AddBoolAnd(builder.assumption_lits)
+    for u in builder.users:
+        for d in builder.days:
+            search_model.AddAtMostOne(builder.x[(u, d, sc)] for sc in builder.shift_codes)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = request.time_limit_seconds
     solver.parameters.num_search_workers = 8
+    status = solver.Solve(search_model)
 
-    status = solver.Solve(model)
-
-    # หมายเหตุสำคัญ: SufficientAssumptionsForInfeasibility() ไม่น่าเชื่อถือเมื่อใช้
-    # num_search_workers > 1 (พิสูจน์ด้วย Unit Test — ดู tests/test_solver.py) จึง
-    # สั่ง Solve ซ้ำแบบ Single-thread เฉพาะกรณี Infeasible เพื่อวินิจฉัยที่ถูกต้อง
-    # ตาม AIP-01 ("กรณีจัดไม่สำเร็จต้องระบุเงื่อนไขที่ขัดแย้งกัน ไม่ใช่กล่องดำ")
-    # ซึ่งยอมรับได้เพราะไม่กระทบเวลาของกรณี Feasible (เกณฑ์ ≤60s ใช้กับกรณีหาคำตอบได้)
     if status == cp_model.INFEASIBLE:
-        diagnostic_solver = cp_model.CpSolver()
-        diagnostic_solver.parameters.max_time_in_seconds = request.time_limit_seconds
-        diagnostic_solver.parameters.num_search_workers = 1
-        status = diagnostic_solver.Solve(model)
-        solver = diagnostic_solver
+        # SufficientAssumptionsForInfeasibility() ไม่น่าเชื่อถือเมื่อใช้หลาย worker (ดู tests/test_solver.py)
+        model.ClearObjective()
+        model.AddAssumptions(builder.assumption_lits)
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = min(request.time_limit_seconds, 30)
+        solver.parameters.num_search_workers = 1
+        solver.Solve(model)
 
     elapsed = time.monotonic() - start_time
 
@@ -492,6 +531,8 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
                     if (u, d, sc) in builder.x and solver.Value(builder.x[(u, d, sc)]):
                         assigned_lookup[(u, d)] = sc
 
+        # หมายเหตุ: ห้ามใส่คะแนนความเหนื่อยล้าลงใน reasons — เพื่อนร่วม Ward เห็นเหตุผลของทุกช่อง
+        forecast_need = {(n.date, n.shift_type_code): n.rn + n.pn + n.na for n in request.required_fte}
         day_index = {d: i for i, d in enumerate(builder.days)}
         assignments = []
         for (u, d), sc in assigned_lookup.items():
@@ -507,6 +548,10 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
 
             if sc in min_staff_rules:
                 reasons.append(f"จำนวนคนขึ้นเวร {sc} วันนี้ตรงตามขั้นต่ำที่กำหนด ({min_staff_rules[sc]} คน)")
+
+            need = forecast_need.get((d, sc))
+            if need:
+                reasons.append(f"คาดการณ์ผู้ป่วยแล้วเวรนี้ต้องใช้ {need} คน")
 
             if "NIGHT_SHIFT_FAIRNESS" in soft_rule_keys and sc in night_codes:
                 reasons.append("นับรวมในดัชนีความเป็นธรรมของเวรดึก (NIGHT_SHIFT_FAIRNESS)")
@@ -540,6 +585,21 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
                 fairness_index=1 - gini,
                 gini_coefficient=gini,
                 predicted_total_ot_hours=_predicted_ot_hours(builder, solver),
+            ),
+            solve_time_seconds=elapsed,
+        )
+
+    if status != cp_model.INFEASIBLE:
+        # หมดเวลาโดยยังไม่พบคำตอบ ไม่ได้แปลว่ากฎขัดกัน — ต้องบอกให้ตรง
+        return ScheduleSuggestResult(
+            status="INFEASIBLE",
+            infeasible_reason=InfeasibleReason(
+                conflicting_rule_keys=[],
+                explanation=(
+                    f"หมดเวลา {request.time_limit_seconds} วินาทีก่อนพบตารางที่ผ่านทุกเงื่อนไข "
+                    "ยังไม่ได้พิสูจน์ว่าเงื่อนไขขัดกัน"
+                ),
+                suggested_relaxations=["ลองใหม่อีกครั้ง", "ลดกำลังคนที่ต้องใช้หรือเพิ่มบุคลากรใน Ward"],
             ),
             solve_time_seconds=elapsed,
         )

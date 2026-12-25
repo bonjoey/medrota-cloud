@@ -36,6 +36,7 @@ interface FormState {
   role: Role;
   positionLevel: PositionLevel;
   primaryWardId: string;
+  employmentEndDate: string;
 }
 
 const emptyForm: FormState = {
@@ -47,6 +48,7 @@ const emptyForm: FormState = {
   role: 'NURSE',
   positionLevel: 'RN',
   primaryWardId: '',
+  employmentEndDate: '',
 };
 
 /** FR-A01: จัดการผู้ใช้งาน — เพิ่ม แก้ไข ระงับ/คืนสิทธิ์บัญชี กำหนดบทบาทและสังกัดหอผู้ป่วย */
@@ -102,6 +104,7 @@ export default function UsersPage() {
       role: u.role,
       positionLevel: u.positionLevel,
       primaryWardId: u.primaryWardId ?? '',
+      employmentEndDate: u.employmentEndDate?.slice(0, 10) ?? '',
     });
     setFormError(null);
     setModalOpen(true);
@@ -120,6 +123,7 @@ export default function UsersPage() {
           role: form.role,
           positionLevel: form.positionLevel,
           primaryWardId: form.primaryWardId || undefined,
+          employmentEndDate: form.employmentEndDate || null,
         });
       } else {
         await usersApi.create({
@@ -288,6 +292,16 @@ export default function UsersPage() {
                 ))}
               </select>
             </Field>
+            {editing && (
+              <Field label="วันสุดท้ายที่ทำงาน (กรอกเมื่อลาออก)">
+                <input
+                  type="date"
+                  className={inputClass}
+                  value={form.employmentEndDate}
+                  onChange={(e) => setForm({ ...form, employmentEndDate: e.target.value })}
+                />
+              </Field>
+            )}
             <Field label="หอผู้ป่วยหลัก (ไม่บังคับ)">
               <select
                 className={inputClass}

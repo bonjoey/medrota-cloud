@@ -153,6 +153,7 @@ export interface UserRecord {
   primaryWardId?: string | null;
   status: UserStatus;
   mustChangePassword?: boolean;
+  employmentEndDate?: string | null;
   createdAt: string;
 }
 
@@ -348,6 +349,7 @@ export interface CreateUserPayload {
   role: Role;
   positionLevel: PositionLevel;
   primaryWardId?: string;
+  employmentEndDate?: string | null;
 }
 
 export const usersApi = {
@@ -480,8 +482,8 @@ export const reportsApi = {
 
 /** FR-AI01 (MVP 2 Sprint 5): Auto-suggest ตารางเวรด้วย AI — รันแบบ Asynchronous Job Queue */
 export const aiJobsApi = {
-  enqueueScheduleSuggest: (data: { wardId: string; month: number; year: number }) =>
-    post<{ aiJobId: string; status: AiJobStatus }>('/ai-jobs/schedule-suggest', data),
+  enqueueScheduleSuggest: (data: { wardId: string; month: number; year: number; useForecast?: boolean }) =>
+    post<{ aiJobId: string; status: AiJobStatus; usesForecast: boolean }>('/ai-jobs/schedule-suggest', data),
   getStatus: (id: string) => get<AiJob>(`/ai-jobs/${id}`),
   apply: (id: string) => post<Schedule>(`/ai-jobs/${id}/apply`),
 };
@@ -844,6 +846,189 @@ export const overtimeApi = {
       `/overtime/export?month=${month}&year=${year}&format=${format}`,
       `payroll-ot-${year}-${String(month).padStart(2, '0')}.${format}`,
     ),
+};
+
+// ---------------------------------------------------------------------------
+// MVP 5: คาดการณ์กำลังคน (FR-AI02, FR-R05, INT-06) + ความเหนื่อยล้า (FR-AI03, FR-R04) + ผู้บริหาร (FR-R06)
+// ---------------------------------------------------------------------------
+
+export interface CensusImportResult {
+  dryRun: boolean;
+  fileName: string;
+  totalRows: number;
+  createdRows: number;
+  updatedRows: number;
+  unchangedRows: number;
+  errorRows: number;
+  errors: Array<{ row: number; wardName: string; message: string }>;
+  hasDemoData: boolean;
+}
+
+export interface StaffingStandardPayload {
+  beds: number;
+  patientsPerNurse: Record<string, number>;
+  skillMixRn: number;
+  skillMixPn: number;
+  skillMixNa: number;
+  minPerShift: number;
+  planLevel: 'P50' | 'P90';
+  monthlyHoursPerFte: number;
+}
+
+export interface ForecastWard {
+  wardId: string;
+  wardName: string;
+  wardType: WardType;
+  standard: StaffingStandardPayload | null;
+  census: { days: number; from: string | null; to: string | null };
+}
+
+export interface ForecastDetail {
+  ward: { id: string; name: string };
+  run: {
+    id: string;
+    modelVersion: string;
+    trainedThrough: string;
+    usesDemoData: boolean;
+    createdAt: string;
+    metrics: {
+      history_days: number;
+      backtest_days: number;
+      mape: number | null;
+      baseline_mape: number | null;
+      p90_coverage: number | null;
+      target_mape: number;
+    };
+    featureImportance: Record<string, number>;
+    warnings: string[];
+    points: Array<{ date: string; p50: string; p90: string; required: Record<string, Record<PositionLevel, number>> }>;
+  } | null;
+  history: Array<{ date: string; adc: number }>;
+  gap: Array<{
+    year: number;
+    month: number;
+    coveredDays: number;
+    daysInMonth: number;
+    levels: Array<{ level: PositionLevel; needed: number; available: number; gap: number }>;
+  }>;
+  accuracy: Array<{ month: string; days: number; mape: number; p90Coverage: number }>;
+}
+
+export const forecastApi = {
+  wards: () => get<ForecastWard[]>('/forecast/wards'),
+  detail: (wardId: string) => get<ForecastDetail>(`/forecast/wards/${wardId}`),
+  run: (wardId: string) => post<{ id: string; modelVersion: string }>(`/forecast/wards/${wardId}/run`),
+  saveStandard: (wardId: string, data: StaffingStandardPayload) => put(`/forecast/wards/${wardId}/standard`, data),
+  importCensus: (file: File, dryRun: boolean) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<CensusImportResult>(`/forecast/census?dryRun=${dryRun}`, { method: 'POST', body });
+  },
+};
+
+export type FatigueLevel = 'NORMAL' | 'WARNING' | 'CRITICAL';
+
+export interface FatigueAlert {
+  id: string;
+  peakDate: string;
+  peakScore: number;
+  riskLevel: FatigueLevel;
+  causes: string[];
+  isEstimate: boolean;
+  status: 'OPEN' | 'ADJUSTED' | 'NOT_ADJUSTED';
+  decisionReason: string | null;
+}
+
+export interface FatigueReview {
+  id: string;
+  note: string;
+  response: string | null;
+  createdAt: string;
+}
+
+export interface FatiguePerson {
+  id: string;
+  fullName: string;
+  employeeCode: string;
+  positionLevel: PositionLevel;
+  peakScore: number;
+  isEstimate: boolean;
+  trend: number[];
+  alert: FatigueAlert | null;
+  reviews: FatigueReview[];
+}
+
+export interface FatigueWardSummary {
+  wardId: string;
+  wardName: string;
+  people: number;
+  /** null = กลุ่มเล็กเกินไป ไม่แสดงเพื่อความเป็นส่วนตัว */
+  atRisk: number | null;
+  undecided: number | null;
+  structural: boolean;
+}
+
+export type FatigueThresholds = Record<WardType, { WARNING: number; CRITICAL: number }>;
+
+export interface FatiguePreview {
+  people: number;
+  atRisk: number | null;
+  details: Array<{ fullName: string; date: string; score: number; riskLevel: FatigueLevel; causes: string[] }> | null;
+}
+
+const periodQuery = (month: number, year: number) => `month=${month}&year=${year}`;
+
+export const fatigueApi = {
+  calculate: (month: number, year: number) => post<{ people: number; atRisk: number }>('/fatigue/calculate', { month, year }),
+  overview: (month: number, year: number) => get<FatigueWardSummary[]>(`/fatigue/overview?${periodQuery(month, year)}`),
+  ward: (month: number, year: number) => get<FatiguePerson[]>(`/fatigue/ward?${periodQuery(month, year)}`),
+  preview: (scheduleId: string) => get<FatiguePreview>(`/fatigue/schedules/${scheduleId}/preview`),
+  decide: (id: string, decision: 'ADJUSTED' | 'NOT_ADJUSTED', reason: string) =>
+    post(`/fatigue/alerts/${id}/decision`, { decision, reason }),
+  answerReview: (id: string, reason: string) => post(`/fatigue/reviews/${id}/answer`, { reason }),
+  policy: () => get<{ thresholds: FatigueThresholds; isDefault: boolean }>('/fatigue/policy'),
+  savePolicy: (thresholds: FatigueThresholds) => put('/fatigue/policy', thresholds),
+  mine: (month: number, year: number) =>
+    get<{
+      scores: Array<{ scoreDate: string; score: number; riskLevel: FatigueLevel; causes: string[]; isEstimate: boolean }>;
+      alert: FatigueAlert | null;
+      reviews: FatigueReview[];
+    }>(`/my/fatigue?${periodQuery(month, year)}`),
+  requestReview: (month: number, year: number, reason: string) =>
+    post(`/my/fatigue/reviews?${periodQuery(month, year)}`, { reason }),
+};
+
+export interface ExecutiveKpis {
+  averagePatients: number | null;
+  patientsPerNurse: number | null;
+  otCost: number | null;
+  absenteeismRate: number | null;
+  turnoverRate: number | null;
+}
+
+export interface ExecutiveDashboard {
+  otStatus: 'OPEN' | 'CLOSED' | null;
+  usesDemoData: boolean;
+  total: ExecutiveKpis;
+  wards: Array<ExecutiveKpis & { wardId: string; wardName: string; departmentName: string | null; fatigue: FatigueWardSummary }>;
+  trend: Array<{ month: number; year: number; otCost: number | null }>;
+}
+
+export const executiveApi = {
+  dashboard: (month: number, year: number) => get<ExecutiveDashboard>(`/executive/dashboard?${periodQuery(month, year)}`),
+};
+
+export interface PublicHoliday {
+  id: string;
+  date: string;
+  name: string;
+}
+
+export const holidaysApi = {
+  list: (year: number) => get<PublicHoliday[]>(`/holidays?year=${year}`),
+  loadDefaults: () => post<{ added: number }>('/holidays/defaults'),
+  create: (date: string, name: string) => post<PublicHoliday>('/holidays', { date, name }),
+  remove: (id: string) => del(`/holidays/${id}`),
 };
 
 /** ดาวน์โหลดไฟล์ผ่าน API (ต้องแนบ Authorization header เอง จึงใช้ลิงก์ตรงไม่ได้) */

@@ -43,12 +43,13 @@ model Hospital {
   users           User[]
   shiftTypes      ShiftType[]
   schedulingRules SchedulingRule[]
-  forecastResults ForecastResult[]
   aiJobs          AiJob[]
   auditLogs       AuditLog[]
   attendanceImports AttendanceImport[]
   overtimePolicy  OvertimePolicy?
   overtimePeriods OvertimePeriod[]
+  fatiguePolicy   FatiguePolicy?
+  publicHolidays  PublicHoliday[]
 
   @@map("hospitals")
 }
@@ -91,9 +92,12 @@ model Ward {
   users           User[]
   schedules       Schedule[]
   schedulingRules SchedulingRule[]
-  forecastResults ForecastResult[]
   aiJobs          AiJob[]
   overtimeRecords OvertimeRecord[]
+  fatigueAlerts   FatigueAlert[]
+  census          WardCensus[]
+  staffingStandard WardStaffingStandard?
+  forecastRuns    ForecastRun[]
 
   @@map("wards")
 }
@@ -138,6 +142,8 @@ model User {
   primaryWardId  String?
   primaryWard    Ward?         @relation(fields: [primaryWardId], references: [id])
   status         UserStatus    @default(ACTIVE)
+  /// วันสุดท้ายที่ทำงาน — ใช้คำนวณ Turnover Rate (FR-R06)
+  employmentEndDate DateTime?  @db.Date
 
   // NFR-02: Security — Password Policy + Account Lockout
   twoFactorEnabled    Boolean   @default(false)
@@ -166,6 +172,8 @@ model User {
   overtimeRecords          OvertimeRecord[]
   overtimeAdjustments      OvertimeAdjustment[]
   fatigueScores            FatigueScore[]
+  fatigueAlerts            FatigueAlert[]
+  fatigueReviewRequests    FatigueReviewRequest[]
   notifications            Notification[]
   auditLogs                AuditLog[]
   refreshTokens            RefreshToken[]
@@ -694,54 +702,167 @@ model AiJob {
   @@map("ai_jobs")
 }
 
-/// FR-AI03: Fatigue Score รายบุคคล (0-100) พร้อมปัจจัยประกอบ
+/// FR-AI03 ชั้นที่ 1: คะแนนรายวัน — เปิดให้เจ้าตัวและหัวหน้าตึกที่รับผิดชอบเท่านั้น
 model FatigueScore {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  scoreDate DateTime @db.Date
-  score     Int      // 0-100
-
-  /// breakdown ตามปัจจัยในตาราง PRD 5.4.5: ชั่วโมงสะสม 7/14/28วัน, เวรดึกติดกัน,
-  /// Quick Return, ทิศทางหมุนเวร, ช่วงนาฬิกาชีวิตต่ำสุด, วันพักฟื้น
-  factors   Json
-
-  riskLevel String  // "NORMAL" | "WARNING" | "CRITICAL" — เกณฑ์แยกตามประเภทหอผู้ป่วย
-  /// BP-05 EX-1: คำนวณจากแผนแทนผลจริงเมื่อข้อมูลขึ้นเวรจริงมาไม่ครบ ต้องกำกับว่าเป็นค่าประมาณ
-  isEstimate Boolean @default(false)
-
-  acknowledgedById     String?
-  actionTaken          String?
-  actionNotTakenReason String? // AIP-02: หัวหน้าตึกเลือกไม่ปรับต้องบันทึกเหตุผล
-
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  scoreDate  DateTime @db.Date
+  score      Int      // 0-100
+  factors    Json     // ดู FatigueFactors ใน services/ai/app/schemas.py
+  causes     Json     // string[] ปัจจัยหลักเป็นภาษาไทย (AIP-01)
+  riskLevel  String   // "NORMAL" | "WARNING" | "CRITICAL"
+  /// BP-05 EX-1: มีเวรที่คำนวณจากแผนเพราะไม่มีข้อมูลลงเวลาจริง
+  isEstimate Boolean  @default(false)
+  createdAt  DateTime @default(now())
 
   @@unique([userId, scoreDate])
   @@map("fatigue_scores")
 }
 
-/// FR-AI02: ผลคาดการณ์ ADC/BOR และ FTE ที่ต้องการ
-model ForecastResult {
+enum FatigueAlertStatus {
+  OPEN
+  ADJUSTED      // หัวหน้าตึกปรับเวรหรือดูแลแล้ว
+  NOT_ADJUSTED  // เลือกไม่ปรับ พร้อมเหตุผล (AIP-02)
+
+  @@map("fatigue_alert_status")
+}
+
+/// BP-05: การแจ้งเตือน 1 คนต่อ 1 เดือน อ้างอิงวันที่คะแนนสูงสุด
+model FatigueAlert {
+  id             String             @id @default(uuid())
+  userId         String
+  user           User               @relation(fields: [userId], references: [id])
+  wardId         String
+  ward           Ward               @relation(fields: [wardId], references: [id])
+  month          Int
+  year           Int
+  peakDate       DateTime           @db.Date
+  peakScore      Int
+  riskLevel      String
+  causes         Json
+  isEstimate     Boolean
+  status         FatigueAlertStatus @default(OPEN)
+  decisionReason String?
+  decidedById    String?
+  decidedAt      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([userId, year, month])
+  @@index([wardId, year, month])
+  @@map("fatigue_alerts")
+}
+
+/// สิทธิโต้แย้งของบุคลากร (Ethical Guardrails) — แยกจากการแจ้งเตือนเพราะขอได้แม้คะแนนไม่เกินเกณฑ์
+model FatigueReviewRequest {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  month      Int
+  year       Int
+  note       String
+  response   String?
+  answeredById String?
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, year, month])
+  @@map("fatigue_review_requests")
+}
+
+/// น้ำหนักและเกณฑ์เตือน — ไม่มีแถว = ใช้ค่าตั้งต้นใน services/ai/app/scoring/fatigue.py
+model FatiguePolicy {
+  id          String   @id @default(uuid())
+  hospitalId  String   @unique
+  hospital    Hospital @relation(fields: [hospitalId], references: [id])
+  thresholds  Json     // { ICU: { WARNING: 60, CRITICAL: 80 }, ... }
+  updatedById String
+  updatedAt   DateTime @updatedAt
+
+  @@map("fatigue_policies")
+}
+
+/// ปฏิทินวันหยุดราชการ — ใช้กับการคาดการณ์และความเป็นธรรมของเวรวันหยุด
+model PublicHoliday {
+  id         String   @id @default(uuid())
+  hospitalId String
+  hospital   Hospital @relation(fields: [hospitalId], references: [id])
+  date       DateTime @db.Date
+  name       String
+
+  @@unique([hospitalId, date])
+  @@map("public_holidays")
+}
+
+/// INT-06 (ผ่านไฟล์): จำนวนผู้ป่วยรายวันจาก HIS
+model WardCensus {
+  id                String   @id @default(uuid())
+  wardId            String
+  ward              Ward     @relation(fields: [wardId], references: [id])
+  date              DateTime @db.Date
+  /// Average Daily Census — ว่างได้สำหรับวันล่วงหน้าที่มีแต่ยอดนัด
+  adc               Decimal? @db.Decimal(8, 2)
+  plannedAdmissions Int?
+  /// "FILE_IMPORT" | "DEMO" — ข้อมูลจำลองต้องแสดงป้ายเตือนทุกหน้าที่ใช้
+  source            String
+  updatedAt         DateTime @updatedAt
+
+  @@unique([wardId, date])
+  @@map("ward_census")
+}
+
+/// FR-A05/A07: เกณฑ์อัตรากำลังของ Ward สำหรับแปลงจำนวนผู้ป่วยเป็นจำนวนคน
+model WardStaffingStandard {
   id                  String   @id @default(uuid())
-  hospitalId          String
-  hospital            Hospital @relation(fields: [hospitalId], references: [id])
-  wardId              String
+  wardId              String   @unique
   ward                Ward     @relation(fields: [wardId], references: [id])
-  forecastDate        DateTime @db.Date
-  horizonDays         Int
-  p50Value            Decimal  @db.Decimal(10, 2)
-  p90Value            Decimal  @db.Decimal(10, 2)
-  requiredFteByLevel  Json     // เช่น {"RN":5,"PN":2,"NA":1}
-  featureImportance   Json?
-  modelVersion        String   // Model Registry (FR-AI02 ขั้นที่ 5)
+  beds                Int
+  patientsPerNurse    Json     // { MORNING: 5, AFTERNOON: 6, NIGHT: 8 }
+  skillMixRn          Int      // ร้อยละ รวมกัน 100
+  skillMixPn          Int
+  skillMixNa          Int
+  minPerShift         Int      @default(1)
+  /// Risk Appetite: "P90" สำหรับหน่วยวิกฤต, "P50" สำหรับหอทั่วไป
+  planLevel           String
+  monthlyHoursPerFte  Int      @default(176)
+  updatedById         String?
+  updatedAt           DateTime @updatedAt
 
-  // สำหรับติดตามความแม่นยำ (เกณฑ์ MAPE ≤15%/≤20% ตาม PRD)
-  actualValue Decimal? @db.Decimal(10, 2)
-  mape        Decimal? @db.Decimal(6, 3)
+  @@map("ward_staffing_standards")
+}
 
-  createdAt DateTime @default(now())
+/// FR-AI02: ผลการคาดการณ์ 1 ครั้งของ 1 Ward พร้อมผลวัดความแม่นยำ
+model ForecastRun {
+  id                String    @id @default(uuid())
+  wardId            String
+  ward              Ward      @relation(fields: [wardId], references: [id])
+  modelVersion      String
+  trainedThrough    DateTime  @db.Date
+  usesDemoData      Boolean
+  metrics           Json      // ForecastMetrics
+  featureImportance Json
+  warnings          Json
+  createdById       String
+  createdAt         DateTime  @default(now())
 
-  @@map("forecast_results")
+  points ForecastPoint[]
+
+  @@index([wardId, createdAt])
+  @@map("forecast_runs")
+}
+
+model ForecastPoint {
+  id       String      @id @default(uuid())
+  runId    String
+  run      ForecastRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  date     DateTime    @db.Date
+  p50      Decimal     @db.Decimal(8, 1)
+  p90      Decimal     @db.Decimal(8, 1)
+  required Json        // { MORNING: { RN: 3, PN: 1, NA: 1 }, ... }
+
+  @@unique([runId, date])
+  @@map("forecast_points")
 }
 
 // ---------------------------------------------------------------------------

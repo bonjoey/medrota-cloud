@@ -27,6 +27,7 @@ RUN apk add --no-cache openssl
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-seed ./dist-seed
+COPY --from=build /app/dist-demo ./dist-demo
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
 # ต้อง copy package.json มาด้วย (ไม่ใช่แค่ dist/node_modules/prisma) เพราะ "npm run <script>"

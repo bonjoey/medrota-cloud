@@ -4,11 +4,11 @@ Pydantic schemas — เป็น Single Source of Truth ของสัญญ�
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RuleType(str, Enum):
@@ -63,8 +63,10 @@ class ScheduleSuggestRequest(BaseModel):
     resolve_window เพื่อทำ Incremental Re-solve (จัดใหม่เฉพาะช่วงที่ได้รับผลกระทบ)
     ถ้าไม่ส่ง resolve_window มาด้วย ฟิลด์นี้จะถูกเมิน (ถือเป็นการจัดใหม่ทั้งเดือนตามปกติ)"""
     resolve_window: ResolveWindow | None = None
-    required_fte: list[RequiredFte] = []  # จาก FR-AI02 ถ้ามี, ไม่มีก็ fallback เป็นนโยบายขั้นต่ำจาก rules
+    required_fte: list[RequiredFte] = []  # จาก FR-AI02 — Hard Constraint เพิ่มจากขั้นต่ำใน rules
+    max_hours_per_month: int | None = None  # FR-A05
     fatigue_scores: dict[str, float] = {}  # user_id -> score ล่าสุด (Soft Constraint วงจรปิด)
+    holidays: list[date] = []  # วันหยุดราชการ ใช้กับ HOLIDAY_SHIFT_FAIRNESS (ว่าง = นับเฉพาะเสาร์-อาทิตย์)
     objective_weights: dict[str, float] = {}  # ผู้บริหารปรับได้ (PRD ขั้นที่ 2)
     time_limit_seconds: int = 60  # เกณฑ์ยอมรับ: ≤60s สำหรับ 80คน x 31วัน
 
@@ -154,39 +156,103 @@ class ConflictCheckResult(BaseModel):
     violations: list[ConflictViolation] = []
 
 
-class ForecastRequest(BaseModel):
-    """FR-AI02: Input ของ GET /ai/forecast"""
+class CensusDay(BaseModel):
+    date: date
+    adc: float = Field(ge=0)
 
-    hospital_id: str
+
+class StaffingStandard(BaseModel):
+    """FR-A05/A07: เกณฑ์อัตรากำลังของ Ward — ตั้งโดยผู้บริหาร รวมถึงระดับความเสี่ยงที่ยอมรับ (P50/P90)"""
+
+    patients_per_nurse: dict[str, float]  # {"MORNING": 5, ...} ผู้ป่วยต่อพยาบาล 1 คนในเวรนั้น
+    skill_mix: dict[str, float]  # {"RN": 60, "PN": 25, "NA": 15} รวมกัน 100
+    min_per_shift: int = Field(default=1, ge=1)
+    plan_level: str = "P50"
+
+    @model_validator(mode="after")
+    def _check(self) -> StaffingStandard:
+        if not self.patients_per_nurse or any(v <= 0 for v in self.patients_per_nurse.values()):
+            raise ValueError("patients_per_nurse ต้องมากกว่า 0 ทุกเวร")
+        if set(self.skill_mix) != {"RN", "PN", "NA"} or abs(sum(self.skill_mix.values()) - 100) > 0.01:
+            raise ValueError("skill_mix ต้องมี RN/PN/NA และรวมกันเท่ากับ 100")
+        return self
+
+
+class ForecastRequest(BaseModel):
+    """FR-AI02: Input ของ POST /ai/forecast"""
+
     ward_id: str
-    horizon_days: int = 30
+    ward_type: str = "GENERAL"
+    horizon_days: int = Field(default=60, ge=1, le=60)
+    history: list[CensusDay]
+    planned_admissions: dict[date, float] = {}
+    holidays: list[date] = []
+    standard: StaffingStandard
 
 
 class ForecastPoint(BaseModel):
     date: date
     p50: float
     p90: float
-    required_fte: dict[str, int]  # {"RN": 5, "PN": 2, "NA": 1}
+    required: dict[str, dict[str, int]]  # {"MORNING": {"RN": 3, "PN": 1, "NA": 1}, ...}
+
+
+class ForecastMetrics(BaseModel):
+    """วัดย้อนหลังกับช่วงที่โมเดลไม่เคยเห็น — None = ข้อมูลไม่พอวัด"""
+
+    history_days: int
+    backtest_days: int
+    mape: float | None
+    baseline_mape: float | None
+    p90_coverage: float | None
+    target_mape: float
 
 
 class ForecastResponse(BaseModel):
     ward_id: str
     model_version: str
+    trained_through: date
     points: list[ForecastPoint]
+    metrics: ForecastMetrics
     feature_importance: dict[str, float] = {}
+    warnings: list[str] = []
+
+
+class FatigueShift(BaseModel):
+    """1 ช่วงเวลาทำงาน (เวลาท้องถิ่นของโรงพยาบาล)"""
+
+    shift_date: date
+    start: datetime
+    end: datetime
+    is_night: bool
+    is_estimate: bool = False  # True = มาจากตารางแผน เพราะไม่มีข้อมูลลงเวลาจริง (BP-05 EX-1)
+
+
+class FatiguePerson(BaseModel):
+    user_id: str
+    ward_type: str = "GENERAL"
+    shifts: list[FatigueShift]
+
+
+class FatigueBatchRequest(BaseModel):
+    """FR-AI03: shifts ควรย้อนหลังอย่างน้อย 28 วันก่อน start_date"""
+
+    start_date: date
+    end_date: date
+    people: list[FatiguePerson]
+    weights: dict[str, float] | None = None
+    thresholds: dict[str, dict[str, int]] | None = None
 
 
 class FatigueFactors(BaseModel):
-    """FR-AI03 ชั้นที่ 1: breakdown ตามปัจจัยในตาราง PRD 5.4.5"""
-
-    cumulative_hours_7d: float
-    cumulative_hours_14d: float
-    cumulative_hours_28d: float
+    hours_7d: float
+    hours_14d: float
+    hours_28d: float
     consecutive_night_shifts: int
     quick_return_count: int
-    rotation_direction_penalty: float
-    circadian_low_exposure: float
-    recovery_days_after_night_block: int
+    backward_rotation_count: int
+    circadian_low_hours: float
+    recovery_days: int
 
 
 class FatigueScoreResult(BaseModel):
@@ -194,5 +260,6 @@ class FatigueScoreResult(BaseModel):
     score_date: date
     score: int = Field(ge=0, le=100)
     factors: FatigueFactors
+    causes: list[str]
     risk_level: str  # NORMAL | WARNING | CRITICAL
     is_estimate: bool = False

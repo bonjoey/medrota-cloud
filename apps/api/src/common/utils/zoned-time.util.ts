@@ -51,3 +51,21 @@ export function monthRange(year: number, month: number) {
   const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
   return { first, next, inMonth: (key: string) => key >= first && key < next };
 }
+
+/** UTC -> เวลาท้องถิ่นแบบไม่มี offset "YYYY-MM-DDTHH:MM:SS" (services/ai ใช้รูปแบบนี้) */
+export function zonedWallTime(instant: Date, timeZone: string): string {
+  return new Date(instant.getTime() + offsetMs(instant, timeZone)).toISOString().slice(0, 19);
+}
+
+export const dateKeyOf = (d: Date) => d.toISOString().slice(0, 10);
+
+export function monthsBetween(fromKey: string, toKey: string): Array<{ year: number; month: number }> {
+  const out: Array<{ year: number; month: number }> = [];
+  let [year, month] = fromKey.split('-').map(Number);
+  while (`${year}-${String(month).padStart(2, '0')}` <= toKey.slice(0, 7)) {
+    out.push({ year, month });
+    month += 1;
+    if (month > 12) [year, month] = [year + 1, 1];
+  }
+  return out;
+}

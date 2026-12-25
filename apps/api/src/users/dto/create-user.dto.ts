@@ -1,4 +1,4 @@
-import { IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsDateString, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { PositionLevel, Role } from '@prisma/client';
 
 /** FR-A01: เพิ่มผู้ใช้งาน */
@@ -30,4 +30,9 @@ export class CreateUserDto {
   @IsOptional()
   @IsString()
   primaryWardId?: string;
+
+  /** วันสุดท้ายที่ทำงาน (FR-R06 Turnover) — ส่งค่าว่างเพื่อล้าง */
+  @IsOptional()
+  @IsDateString()
+  employmentEndDate?: string | null;
 }

@@ -1,238 +1,979 @@
-# สัญญา API ระหว่าง NestJS (apps/api) และ Python AI Service (services/ai)
-# ตาม ADR-0002 — Single Source of Truth, ต้อง sync กับ services/ai/app/schemas.py
-openapi: 3.0.3
+# สร้างจาก services/ai (app.openapi()) — ห้ามแก้มือ ให้แก้ app/schemas.py แล้วสร้างใหม่ (ADR-0002)
+openapi: 3.1.0
 info:
-  title: MedRota Cloud — AI Service Contract
+  title: MedRota Cloud — AI Service
+  description: FR-AI01 Scheduling Engine (CP-SAT), FR-AI02 Demand Forecasting, FR-AI03
+    Fatigue Scoring — ดู ADR-0002 สำหรับขอบเขตเทียบกับ NestJS apps/api
   version: 0.1.0
-  description: >
-    FR-AI01 (Scheduling Engine), FR-AI02 (Demand Forecasting), FR-AI03 (Fatigue Scoring)
 paths:
   /api/v1/ai/schedules/suggest:
     post:
-      summary: FR-AI01 — ขอให้เครื่องยนต์เสนอตารางเวร (Asynchronous Job)
+      tags:
+      - scheduling
+      summary: Suggest Schedule
+      description: 'POST /api/v1/ai/schedules/suggest — รันแบบ synchronous ภายใน request
+        เดียว
+
+        สำหรับเรียกตรงด้วยมือเท่านั้น (ดูหมายเหตุด้านบน) ไม่ใช่เส้นทางที่ NestJS ใช้จริง'
+      operationId: suggest_schedule_api_v1_ai_schedules_suggest_post
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ScheduleSuggestRequest'
+        required: true
       responses:
         '200':
-          description: Job ID สำหรับ poll สถานะ
+          description: Successful Response
           content:
             application/json:
               schema:
+                additionalProperties:
+                  type: string
                 type: object
-                properties:
-                  job_id:
-                    type: string
-
-  /api/v1/ai/schedules/suggest/{jobId}:
+                title: Response Suggest Schedule Api V1 Ai Schedules Suggest Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/ai/schedules/suggest/{job_id}:
     get:
-      summary: FR-AI01 — ตรวจสถานะและรับผลตารางที่เสนอ
+      tags:
+      - scheduling
+      summary: Get Suggestion Result
+      description: GET /api/v1/ai/schedules/suggest/{jobId} — ตรวจสถานะและรับผลตารางที่เสนอ
+      operationId: get_suggestion_result_api_v1_ai_schedules_suggest__job_id__get
       parameters:
-        - name: jobId
-          in: path
-          required: true
-          schema:
-            type: string
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
       responses:
         '200':
-          description: ผลลัพธ์การจัดเวร (Feasible/Infeasible)
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduleSuggestResult'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/ai/schedules/check-conflicts:
+    post:
+      tags:
+      - scheduling
+      summary: Check Conflicts Endpoint
+      description: 'POST /api/v1/ai/schedules/check-conflicts — FR-A10 (MVP 1 Sprint
+        3)
 
-  /api/v1/ai/forecast:
-    get:
-      summary: FR-AI02 — ค่าคาดการณ์ ADC/BOR และ FTE ที่ต้องการ
-      parameters:
-        - name: ward
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: horizon
-          in: query
-          schema:
-            type: integer
-            default: 30
+
+        ทำงานแบบ Synchronous (ไม่ใช่ Job Queue เหมือน /suggest) เพราะเป็นการประเมินตรง
+
+        ไม่ใช่การค้นหาคำตอบด้วย CP-SAT — เร็วพอให้ NestJS เรียกแบบ Sync ได้ตาม ADR-0002'
+      operationId: check_conflicts_endpoint_api_v1_ai_schedules_check_conflicts_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConflictCheckRequest'
+        required: true
       responses:
         '200':
-          description: ผลคาดการณ์
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictCheckResult'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/ai/forecast:
+    post:
+      tags:
+      - forecast
+      summary: Create Forecast
+      operationId: create_forecast_api_v1_ai_forecast_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForecastRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ForecastResponse'
-
-  /api/v1/ai/fatigue-score:
-    get:
-      summary: FR-AI03 — Fatigue Score พร้อมปัจจัยประกอบ (จำกัดสิทธิ์ตาม Ethical Guardrails)
-      parameters:
-        - name: ward
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: month
-          in: query
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: รายการ Fatigue Score
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                type: array
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/ai/fatigue-score/batch:
+    post:
+      tags:
+      - fatigue
+      summary: Score Batch
+      operationId: score_batch_api_v1_ai_fatigue_score_batch_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FatigueBatchRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
                 items:
                   $ref: '#/components/schemas/FatigueScoreResult'
-
+                type: array
+                title: Response Score Batch Api V1 Ai Fatigue Score Batch Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Health Health Get
 components:
   schemas:
-    RuleType:
-      type: string
-      enum: [HARD, SOFT]
-
-    SchedulingRule:
+    AssignmentExplanation:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        date:
+          type: string
+          format: date
+          title: Date
+        shift_type_code:
+          type: string
+          title: Shift Type Code
+        reasons:
+          items:
+            type: string
+          type: array
+          title: Reasons
+        change_impact_if_swapped:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Change Impact If Swapped
       type: object
-      required: [rule_key, rule_type, parameters]
+      required:
+      - user_id
+      - date
+      - shift_type_code
+      - reasons
+      title: AssignmentExplanation
+      description: 'AIP-01: Explainability — ทุกช่องต้องอธิบายได้'
+    CensusDay:
+      properties:
+        date:
+          type: string
+          format: date
+          title: Date
+        adc:
+          type: number
+          minimum: 0.0
+          title: Adc
+      type: object
+      required:
+      - date
+      - adc
+      title: CensusDay
+    ConflictCheckAssignment:
+      properties:
+        assignment_id:
+          type: string
+          title: Assignment Id
+        user_id:
+          type: string
+          title: User Id
+        date:
+          type: string
+          format: date
+          title: Date
+        shift_type_code:
+          type: string
+          title: Shift Type Code
+      type: object
+      required:
+      - assignment_id
+      - user_id
+      - date
+      - shift_type_code
+      title: ConflictCheckAssignment
+      description: 'FR-A10: 1 ช่องของตารางที่กำลังตรวจ (มาจาก ScheduleAssignment ฝั่ง
+        NestJS)'
+    ConflictCheckRequest:
+      properties:
+        hospital_id:
+          type: string
+          title: Hospital Id
+        ward_id:
+          type: string
+          title: Ward Id
+        month:
+          type: integer
+          maximum: 12.0
+          minimum: 1.0
+          title: Month
+        year:
+          type: integer
+          title: Year
+        assignments:
+          items:
+            $ref: '#/components/schemas/ConflictCheckAssignment'
+          type: array
+          title: Assignments
+        shift_types:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Shift Types
+        rules:
+          items:
+            $ref: '#/components/schemas/SchedulingRule'
+          type: array
+          title: Rules
+        approved_leaves:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Approved Leaves
+          default: []
+      type: object
+      required:
+      - hospital_id
+      - ward_id
+      - month
+      - year
+      - assignments
+      - shift_types
+      - rules
+      title: ConflictCheckRequest
+      description: 'FR-A10: Input ของ POST /ai/schedules/check-conflicts
+
+
+        หมายเหตุ (ADR-0002): reuse ruleKey/parameters ชุดเดียวกับ ScheduleSuggestRequest
+
+        เพื่อไม่ให้มีตรรกะกฎสองชุดที่ตีความต่างกัน — ต่างกันแค่ Mode (ตรวจของที่มีอยู่แล้ว
+
+        เทียบกับค้นหาคำตอบใหม่)'
+    ConflictCheckResult:
+      properties:
+        is_valid:
+          type: boolean
+          title: Is Valid
+        violations:
+          items:
+            $ref: '#/components/schemas/ConflictViolation'
+          type: array
+          title: Violations
+          default: []
+      type: object
+      required:
+      - is_valid
+      title: ConflictCheckResult
+      description: 'FR-A10: Output — รายการข้อขัดแย้งทั้งหมด พร้อมตำแหน่งชี้บน Grid'
+    ConflictLocation:
+      properties:
+        assignment_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Assignment Id
+        user_id:
+          type: string
+          title: User Id
+        date:
+          type: string
+          format: date
+          title: Date
+        shift_type_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Shift Type Code
+      type: object
+      required:
+      - user_id
+      - date
+      title: ConflictLocation
+      description: ตำแหน่งบน Grid ที่ต้องชี้ให้ผู้ใช้เห็น (AIP-01 + FR-A10 UI requirement)
+    ConflictViolation:
       properties:
         rule_key:
           type: string
-        rule_type:
-          $ref: '#/components/schemas/RuleType'
-        parameters:
-          type: object
-        weight:
-          type: number
-          nullable: true
-
-    ScheduleSuggestRequest:
-      type: object
-      required: [hospital_id, ward_id, month, year, staff, shift_types, rules]
-      properties:
-        hospital_id: { type: string }
-        ward_id: { type: string }
-        month: { type: integer, minimum: 1, maximum: 12 }
-        year: { type: integer }
-        staff:
-          type: array
+          title: Rule Key
+        message:
+          type: string
+          title: Message
+        locations:
           items:
+            $ref: '#/components/schemas/ConflictLocation'
+          type: array
+          title: Locations
+      type: object
+      required:
+      - rule_key
+      - message
+      - locations
+      title: ConflictViolation
+    FatigueBatchRequest:
+      properties:
+        start_date:
+          type: string
+          format: date
+          title: Start Date
+        end_date:
+          type: string
+          format: date
+          title: End Date
+        people:
+          items:
+            $ref: '#/components/schemas/FatiguePerson'
+          type: array
+          title: People
+        weights:
+          anyOf:
+          - additionalProperties:
+              type: number
             type: object
-            properties:
-              user_id: { type: string }
-              position_level: { type: string }
-              ward_id: { type: string }
-        shift_types:
-          type: array
-          items: { type: object }
-        rules:
-          type: array
-          items:
-            $ref: '#/components/schemas/SchedulingRule'
-        approved_leaves:
-          type: array
-          items: { type: object }
-        required_fte:
-          type: array
-          items: { type: object }
-        fatigue_scores:
-          type: object
-        objective_weights:
-          type: object
-        time_limit_seconds:
-          type: integer
-          default: 60
-
-    AssignmentExplanation:
+          - type: 'null'
+          title: Weights
+        thresholds:
+          anyOf:
+          - additionalProperties:
+              additionalProperties:
+                type: integer
+              type: object
+            type: object
+          - type: 'null'
+          title: Thresholds
       type: object
+      required:
+      - start_date
+      - end_date
+      - people
+      title: FatigueBatchRequest
+      description: 'FR-AI03: shifts ควรย้อนหลังอย่างน้อย 28 วันก่อน start_date'
+    FatigueFactors:
       properties:
-        user_id: { type: string }
-        date: { type: string, format: date }
-        shift_type_code: { type: string }
-        reasons:
-          type: array
-          items: { type: string }
-        change_impact_if_swapped: { type: string, nullable: true }
-
-    InfeasibleReason:
+        hours_7d:
+          type: number
+          title: Hours 7D
+        hours_14d:
+          type: number
+          title: Hours 14D
+        hours_28d:
+          type: number
+          title: Hours 28D
+        consecutive_night_shifts:
+          type: integer
+          title: Consecutive Night Shifts
+        quick_return_count:
+          type: integer
+          title: Quick Return Count
+        backward_rotation_count:
+          type: integer
+          title: Backward Rotation Count
+        circadian_low_hours:
+          type: number
+          title: Circadian Low Hours
+        recovery_days:
+          type: integer
+          title: Recovery Days
       type: object
+      required:
+      - hours_7d
+      - hours_14d
+      - hours_28d
+      - consecutive_night_shifts
+      - quick_return_count
+      - backward_rotation_count
+      - circadian_low_hours
+      - recovery_days
+      title: FatigueFactors
+    FatiguePerson:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        ward_type:
+          type: string
+          title: Ward Type
+          default: GENERAL
+        shifts:
+          items:
+            $ref: '#/components/schemas/FatigueShift'
+          type: array
+          title: Shifts
+      type: object
+      required:
+      - user_id
+      - shifts
+      title: FatiguePerson
+    FatigueScoreResult:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        score_date:
+          type: string
+          format: date
+          title: Score Date
+        score:
+          type: integer
+          maximum: 100.0
+          minimum: 0.0
+          title: Score
+        factors:
+          $ref: '#/components/schemas/FatigueFactors'
+        causes:
+          items:
+            type: string
+          type: array
+          title: Causes
+        risk_level:
+          type: string
+          title: Risk Level
+        is_estimate:
+          type: boolean
+          title: Is Estimate
+          default: false
+      type: object
+      required:
+      - user_id
+      - score_date
+      - score
+      - factors
+      - causes
+      - risk_level
+      title: FatigueScoreResult
+    FatigueShift:
+      properties:
+        shift_date:
+          type: string
+          format: date
+          title: Shift Date
+        start:
+          type: string
+          format: date-time
+          title: Start
+        end:
+          type: string
+          format: date-time
+          title: End
+        is_night:
+          type: boolean
+          title: Is Night
+        is_estimate:
+          type: boolean
+          title: Is Estimate
+          default: false
+      type: object
+      required:
+      - shift_date
+      - start
+      - end
+      - is_night
+      title: FatigueShift
+      description: 1 ช่วงเวลาทำงาน (เวลาท้องถิ่นของโรงพยาบาล)
+    ForecastMetrics:
+      properties:
+        history_days:
+          type: integer
+          title: History Days
+        backtest_days:
+          type: integer
+          title: Backtest Days
+        mape:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Mape
+        baseline_mape:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Baseline Mape
+        p90_coverage:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: P90 Coverage
+        target_mape:
+          type: number
+          title: Target Mape
+      type: object
+      required:
+      - history_days
+      - backtest_days
+      - mape
+      - baseline_mape
+      - p90_coverage
+      - target_mape
+      title: ForecastMetrics
+      description: วัดย้อนหลังกับช่วงที่โมเดลไม่เคยเห็น — None = ข้อมูลไม่พอวัด
+    ForecastPoint:
+      properties:
+        date:
+          type: string
+          format: date
+          title: Date
+        p50:
+          type: number
+          title: P50
+        p90:
+          type: number
+          title: P90
+        required:
+          additionalProperties:
+            additionalProperties:
+              type: integer
+            type: object
+          type: object
+          title: Required
+      type: object
+      required:
+      - date
+      - p50
+      - p90
+      - required
+      title: ForecastPoint
+    ForecastRequest:
+      properties:
+        ward_id:
+          type: string
+          title: Ward Id
+        ward_type:
+          type: string
+          title: Ward Type
+          default: GENERAL
+        horizon_days:
+          type: integer
+          maximum: 60.0
+          minimum: 1.0
+          title: Horizon Days
+          default: 60
+        history:
+          items:
+            $ref: '#/components/schemas/CensusDay'
+          type: array
+          title: History
+        planned_admissions:
+          additionalProperties:
+            type: number
+          propertyNames:
+            format: date
+          type: object
+          title: Planned Admissions
+          default: {}
+        holidays:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Holidays
+          default: []
+        standard:
+          $ref: '#/components/schemas/StaffingStandard'
+      type: object
+      required:
+      - ward_id
+      - history
+      - standard
+      title: ForecastRequest
+      description: 'FR-AI02: Input ของ POST /ai/forecast'
+    ForecastResponse:
+      properties:
+        ward_id:
+          type: string
+          title: Ward Id
+        model_version:
+          type: string
+          title: Model Version
+        trained_through:
+          type: string
+          format: date
+          title: Trained Through
+        points:
+          items:
+            $ref: '#/components/schemas/ForecastPoint'
+          type: array
+          title: Points
+        metrics:
+          $ref: '#/components/schemas/ForecastMetrics'
+        feature_importance:
+          additionalProperties:
+            type: number
+          type: object
+          title: Feature Importance
+          default: {}
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+          default: []
+      type: object
+      required:
+      - ward_id
+      - model_version
+      - trained_through
+      - points
+      - metrics
+      title: ForecastResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    InfeasibleReason:
       properties:
         conflicting_rule_keys:
+          items:
+            type: string
           type: array
-          items: { type: string }
-        explanation: { type: string }
+          title: Conflicting Rule Keys
+        explanation:
+          type: string
+          title: Explanation
         suggested_relaxations:
+          items:
+            type: string
           type: array
-          items: { type: string }
-
+          title: Suggested Relaxations
+      type: object
+      required:
+      - conflicting_rule_keys
+      - explanation
+      - suggested_relaxations
+      title: InfeasibleReason
+      description: 'AIP-01: กรณี Infeasible ต้องระบุเงื่อนไขที่ขัดแย้งกันอย่างชัดเจน
+        (BP-01 EX-1)'
     QualityScore:
-      type: object
       properties:
-        fairness_index: { type: number }
-        gini_coefficient: { type: number }
-        predicted_total_ot_hours: { type: number }
-        personal_preference_satisfaction_rate: { type: number, nullable: true }
-
-    ScheduleSuggestResult:
+        fairness_index:
+          type: number
+          title: Fairness Index
+        gini_coefficient:
+          type: number
+          title: Gini Coefficient
+        predicted_total_ot_hours:
+          type: number
+          title: Predicted Total Ot Hours
+        personal_preference_satisfaction_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Personal Preference Satisfaction Rate
       type: object
+      required:
+      - fairness_index
+      - gini_coefficient
+      - predicted_total_ot_hours
+      title: QualityScore
+    RequiredFte:
+      properties:
+        date:
+          type: string
+          format: date
+          title: Date
+        shift_type_code:
+          type: string
+          title: Shift Type Code
+        rn:
+          type: integer
+          title: Rn
+        pn:
+          type: integer
+          title: Pn
+        na:
+          type: integer
+          title: Na
+      type: object
+      required:
+      - date
+      - shift_type_code
+      - rn
+      - pn
+      - na
+      title: RequiredFte
+    ResolveWindow:
+      properties:
+        start_date:
+          type: string
+          format: date
+          title: Start Date
+        end_date:
+          type: string
+          format: date
+          title: End Date
+      type: object
+      required:
+      - start_date
+      - end_date
+      title: ResolveWindow
+      description: 'FR-AI01 ขั้นที่ 5 (MVP 2 Sprint 8): ช่วงวันที่ยอมให้ Solver เปลี่ยนแปลงได้
+
+        ในโหมด Incremental Re-solve — วันนอกช่วงนี้ถูกตรึงตาม fixed_assignments ทั้งหมด'
+    RuleType:
+      type: string
+      enum:
+      - HARD
+      - SOFT
+      title: RuleType
+    ScheduleSuggestRequest:
+      properties:
+        hospital_id:
+          type: string
+          title: Hospital Id
+        ward_id:
+          type: string
+          title: Ward Id
+        month:
+          type: integer
+          maximum: 12.0
+          minimum: 1.0
+          title: Month
+        year:
+          type: integer
+          title: Year
+        staff:
+          items:
+            $ref: '#/components/schemas/StaffMember'
+          type: array
+          title: Staff
+        shift_types:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Shift Types
+        rules:
+          items:
+            $ref: '#/components/schemas/SchedulingRule'
+          type: array
+          title: Rules
+        approved_leaves:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Approved Leaves
+          default: []
+        fixed_assignments:
+          items:
+            $ref: '#/components/schemas/ConflictCheckAssignment'
+          type: array
+          title: Fixed Assignments
+          default: []
+        resolve_window:
+          anyOf:
+          - $ref: '#/components/schemas/ResolveWindow'
+          - type: 'null'
+        required_fte:
+          items:
+            $ref: '#/components/schemas/RequiredFte'
+          type: array
+          title: Required Fte
+          default: []
+        max_hours_per_month:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Max Hours Per Month
+        fatigue_scores:
+          additionalProperties:
+            type: number
+          type: object
+          title: Fatigue Scores
+          default: {}
+        holidays:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Holidays
+          default: []
+        objective_weights:
+          additionalProperties:
+            type: number
+          type: object
+          title: Objective Weights
+          default: {}
+        time_limit_seconds:
+          type: integer
+          title: Time Limit Seconds
+          default: 60
+      type: object
+      required:
+      - hospital_id
+      - ward_id
+      - month
+      - year
+      - staff
+      - shift_types
+      - rules
+      title: ScheduleSuggestRequest
+      description: 'FR-AI01: Input ของ POST /ai/schedules/suggest'
+    ScheduleSuggestResult:
       properties:
         status:
           type: string
-          enum: [OPTIMAL, TIMEOUT_BEST_EFFORT, INFEASIBLE]
+          title: Status
         assignments:
-          type: array
           items:
             $ref: '#/components/schemas/AssignmentExplanation'
-        quality_score:
-          $ref: '#/components/schemas/QualityScore'
-        infeasible_reason:
-          $ref: '#/components/schemas/InfeasibleReason'
-        solve_time_seconds: { type: number }
-
-    ForecastPoint:
-      type: object
-      properties:
-        date: { type: string, format: date }
-        p50: { type: number }
-        p90: { type: number }
-        required_fte: { type: object }
-
-    ForecastResponse:
-      type: object
-      properties:
-        ward_id: { type: string }
-        model_version: { type: string }
-        points:
           type: array
-          items:
-            $ref: '#/components/schemas/ForecastPoint'
-        feature_importance: { type: object }
-
-    FatigueFactors:
+          title: Assignments
+          default: []
+        quality_score:
+          anyOf:
+          - $ref: '#/components/schemas/QualityScore'
+          - type: 'null'
+        infeasible_reason:
+          anyOf:
+          - $ref: '#/components/schemas/InfeasibleReason'
+          - type: 'null'
+        solve_time_seconds:
+          type: number
+          title: Solve Time Seconds
+          default: 0.0
       type: object
+      required:
+      - status
+      title: ScheduleSuggestResult
+      description: 'FR-AI01: Output — ตารางเวร Draft พร้อมคำอธิบายเหตุผลรายช่อง'
+    SchedulingRule:
       properties:
-        cumulative_hours_7d: { type: number }
-        cumulative_hours_14d: { type: number }
-        cumulative_hours_28d: { type: number }
-        consecutive_night_shifts: { type: integer }
-        quick_return_count: { type: integer }
-        rotation_direction_penalty: { type: number }
-        circadian_low_exposure: { type: number }
-        recovery_days_after_night_block: { type: integer }
-
-    FatigueScoreResult:
-      type: object
-      properties:
-        user_id: { type: string }
-        score_date: { type: string, format: date }
-        score: { type: integer, minimum: 0, maximum: 100 }
-        factors:
-          $ref: '#/components/schemas/FatigueFactors'
-        risk_level:
+        rule_key:
           type: string
-          enum: [NORMAL, WARNING, CRITICAL]
-        is_estimate: { type: boolean }
+          title: Rule Key
+        rule_type:
+          $ref: '#/components/schemas/RuleType'
+        parameters:
+          additionalProperties: true
+          type: object
+          title: Parameters
+        weight:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Weight
+      type: object
+      required:
+      - rule_key
+      - rule_type
+      - parameters
+      title: SchedulingRule
+      description: 'FR-A07: กฎระเบียบเวร — รูปแบบต้องตรงกับ Prisma model SchedulingRule.parameters'
+    StaffMember:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        position_level:
+          type: string
+          title: Position Level
+        ward_id:
+          type: string
+          title: Ward Id
+      type: object
+      required:
+      - user_id
+      - position_level
+      - ward_id
+      title: StaffMember
+    StaffingStandard:
+      properties:
+        patients_per_nurse:
+          additionalProperties:
+            type: number
+          type: object
+          title: Patients Per Nurse
+        skill_mix:
+          additionalProperties:
+            type: number
+          type: object
+          title: Skill Mix
+        min_per_shift:
+          type: integer
+          minimum: 1.0
+          title: Min Per Shift
+          default: 1
+        plan_level:
+          type: string
+          title: Plan Level
+          default: P50
+      type: object
+      required:
+      - patients_per_nurse
+      - skill_mix
+      title: StaffingStandard
+      description: 'FR-A05/A07: เกณฑ์อัตรากำลังของ Ward — ตั้งโดยผู้บริหาร รวมถึงระดับความเสี่ยงที่ยอมรับ
+        (P50/P90)'
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

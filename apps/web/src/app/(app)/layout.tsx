@@ -8,6 +8,7 @@ import {
   ROLE_LABELS,
   canManageHospitalSettings,
   canManageOrgStructure,
+  canManagePayroll,
   canReviewOvertime,
   canViewUsers,
 } from '@/lib/roles';
@@ -29,6 +30,10 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/leaves', label: 'คำขอลา', show: () => true },
   { href: '/shift-swaps', label: 'แลกเวร', show: () => true },
   { href: '/my-overtime', label: 'OT ของฉัน', show: () => true },
+  { href: '/my-fatigue', label: 'ความเหนื่อยล้าของฉัน', show: () => true },
+  { href: '/executive', label: 'ภาพรวมผู้บริหาร', show: canManagePayroll },
+  { href: '/forecast', label: 'คาดการณ์กำลังคน', show: canReviewOvertime },
+  { href: '/fatigue', label: 'ความเหนื่อยล้าของทีม', show: canReviewOvertime },
   { href: '/attendance', label: 'เวลาลงงาน', show: canReviewOvertime },
   { href: '/overtime', label: 'ตรวจและเบิก OT', show: canReviewOvertime },
   { href: '/reports', label: 'รายงาน', show: canViewUsers },
@@ -37,6 +42,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/departments', label: 'แผนก', show: canManageOrgStructure },
   { href: '/shift-types', label: 'ประเภทเวร', show: canManageOrgStructure },
   { href: '/scheduling-rules', label: 'กฎการจัดเวร', show: canManageOrgStructure },
+  { href: '/holidays', label: 'วันหยุดราชการ', show: canManageOrgStructure },
   { href: '/hospital-settings', label: 'ตั้งค่าโรงพยาบาล', show: canManageHospitalSettings },
 ];
 
@@ -121,7 +127,7 @@ function SidebarContent({
         </div>
         <NotificationBell />
       </div>
-      <nav className="flex-1 space-y-1">
+      <nav className="flex-1 space-y-1 overflow-y-auto">
         {items.map((item) => {
           const active = pathname === item.href || pathname.startsWith(item.href + '/');
           return (

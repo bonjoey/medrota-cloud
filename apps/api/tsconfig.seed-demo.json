@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist-demo",
+    "rootDir": ".",
+    "declaration": false,
+    "incremental": false
+  },
+  "include": ["prisma/seed-demo.ts"]
+}

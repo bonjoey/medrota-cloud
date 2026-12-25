@@ -1,4 +1,12 @@
-import { Workbook } from 'exceljs';
+import {
+  Cell,
+  isBlank,
+  normalizeCell,
+  parseDateCell,
+  parseTimeCell,
+  readTableFile,
+  TableFileError,
+} from '../common/utils/table-file.util';
 import { shiftDateKey, zonedDateKey, zonedToUtc } from '../common/utils/zoned-time.util';
 
 /**
@@ -11,7 +19,6 @@ import { shiftDateKey, zonedDateKey, zonedToUtc } from '../common/utils/zoned-ti
  *
  * BP-04 EX-1: ข้อมูลไม่ครบคู่จะติด flag ให้ Admin จัดการ ไม่เดาเวลาแทนเด็ดขาด
  */
-export const MAX_ROWS = 20_000;
 export const MAX_SHIFT_HOURS = 20;
 
 export type QualityFlag = 'INCOMPLETE_PAIR' | 'INVALID_DURATION';
@@ -37,11 +44,6 @@ export interface ParseResult {
   errors: RowError[];
 }
 
-/** ไฟล์ใช้ไม่ได้ทั้งไฟล์ (ต่างจาก RowError ที่ผิดเฉพาะบางแถว) */
-export class AttendanceFileError extends Error {}
-
-type Cell = string | number | boolean | Date | null;
-
 const HEADERS = {
   code: ['employeecode', 'employeeid', 'empcode', 'empid', 'staffid', 'รหัสพนักงาน', 'รหัสบุคลากร', 'รหัส'],
   clockIn: ['clockin', 'checkin', 'in', 'timein', 'เข้างาน', 'เวลาเข้า', 'เวลาเข้างาน', 'วันเวลาเข้า', 'เข้า'],
@@ -54,111 +56,6 @@ const HEADERS = {
 const IN_WORDS = ['in', 'i', 'clockin', 'checkin', 'เข้า', 'เข้างาน'];
 const OUT_WORDS = ['out', 'o', 'clockout', 'checkout', 'ออก', 'ออกงาน'];
 
-const normalize = (v: Cell) =>
-  String(v ?? '')
-    .toLowerCase()
-    .replace(/[\s_\-./()]/g, '');
-
-export function parseCsv(text: string): string[][] {
-  const firstLine = text.slice(0, text.search(/[\r\n]|$/));
-  const delimiter = [',', ';', '\t'].sort((a, b) => firstLine.split(b).length - firstLine.split(a).length)[0];
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        cell += '"';
-        i += 1;
-      } else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"' && cell === '') quoted = true;
-    else if (c === delimiter) {
-      row.push(cell);
-      cell = '';
-    } else if (c === '\n') {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else if (c !== '\r') cell += c;
-  }
-  if (quoted) throw new AttendanceFileError('ไฟล์ CSV ปิดเครื่องหมายคำพูดไม่ครบ');
-  if (cell !== '' || row.length > 0) rows.push([...row, cell]);
-  return rows;
-}
-
-/** Excel ภาษาไทยมักบันทึก CSV เป็น windows-874 — ลอง UTF-8 แบบเข้มงวดก่อน */
-function decodeText(buffer: Buffer): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-  } catch {
-    return new TextDecoder('windows-874').decode(buffer);
-  }
-}
-
-async function readXlsx(buffer: Buffer): Promise<Cell[][]> {
-  const workbook = new Workbook();
-  try {
-    await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
-  } catch {
-    throw new AttendanceFileError('เปิดไฟล์ Excel ไม่ได้ กรุณาบันทึกเป็น .xlsx หรือ .csv แล้วลองใหม่');
-  }
-  const sheet = workbook.worksheets[0];
-  if (!sheet) throw new AttendanceFileError('ไฟล์ Excel ไม่มีแผ่นงาน');
-  if (sheet.rowCount > MAX_ROWS + 100) throw new AttendanceFileError(`ไฟล์ยาวเกิน ${MAX_ROWS} แถว กรุณาแบ่งไฟล์`);
-  const rows: Cell[][] = [];
-  for (let r = 1; r <= sheet.rowCount; r += 1) {
-    const out: Cell[] = [];
-    const row = sheet.getRow(r);
-    for (let c = 1; c <= Math.min(sheet.columnCount, 50); c += 1) {
-      const v = row.getCell(c).value as unknown;
-      if (v === null || v === undefined) out.push(null);
-      else if (v instanceof Date || typeof v !== 'object') out.push(v as Cell);
-      else if ('result' in v) out.push((v as { result: Cell }).result ?? null);
-      else out.push(row.getCell(c).text);
-    }
-    rows.push(out);
-  }
-  return rows;
-}
-
-interface WallDate {
-  key: string;
-}
-
-function parseDate(v: Cell): WallDate | null {
-  // exceljs คืน Date ที่ field UTC = ตัวเลขที่เห็นในช่อง
-  if (v instanceof Date) return { key: v.toISOString().slice(0, 10) };
-  const s = String(v ?? '').trim();
-  let y: number;
-  let m: number;
-  let d: number;
-  let match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
-  if (match) [y, m, d] = match.slice(1).map(Number);
-  else {
-    match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(s); // วัน/เดือน/ปี เท่านั้น
-    if (!match) return null;
-    [d, m, y] = match.slice(1).map(Number);
-  }
-  if (y > 2400) y -= 543;
-  const date = new Date(Date.UTC(y, m - 1, d));
-  if (y < 2000 || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
-  return { key: date.toISOString().slice(0, 10) };
-}
-
-function parseTime(v: Cell): number | null {
-  if (v instanceof Date) return v.getUTCHours() * 60 + v.getUTCMinutes();
-  // ช่องเวลาใน Excel ที่ไม่ได้ตั้งรูปแบบ = เศษส่วนของวัน
-  if (typeof v === 'number') return v >= 0 && v < 1 ? Math.round(v * 1440) % 1440 : null;
-  const match = /^(\d{1,2})[:.](\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*น\.?)?$/.exec(String(v ?? '').trim());
-  if (!match) return null;
-  const [h, m, s] = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
-  return h < 24 && m < 60 && s < 60 ? h * 60 + m : null;
-}
-
 function parseDateTime(v: Cell, timeZone: string): Date | null {
   if (v instanceof Date) {
     return zonedToUtc(v.toISOString().slice(0, 10), v.getUTCHours() * 60 + v.getUTCMinutes(), timeZone);
@@ -166,12 +63,10 @@ function parseDateTime(v: Cell, timeZone: string): Date | null {
   const s = String(v ?? '').trim();
   const split = s.search(/[T\s]/);
   if (split < 0) return null;
-  const date = parseDate(s.slice(0, split));
-  const time = parseTime(s.slice(split + 1).trim());
-  return date && time !== null ? zonedToUtc(date.key, time, timeZone) : null;
+  const date = parseDateCell(s.slice(0, split));
+  const time = parseTimeCell(s.slice(split + 1).trim());
+  return date && time !== null ? zonedToUtc(date, time, timeZone) : null;
 }
-
-const isBlank = (v: Cell | undefined) => v === null || v === undefined || String(v).trim() === '';
 
 export function qualityFlag(clockIn: Date | null, clockOut: Date | null): QualityFlag | null {
   if (!clockIn || !clockOut) return 'INCOMPLETE_PAIR';
@@ -180,38 +75,13 @@ export function qualityFlag(clockIn: Date | null, clockOut: Date | null): Qualit
 }
 
 export async function parseAttendanceFile(fileName: string, buffer: Buffer, timeZone: string): Promise<ParseResult> {
-  const ext = fileName.toLowerCase().split('.').pop();
-  let table: Cell[][];
-  if (ext === 'csv' || ext === 'txt') table = parseCsv(decodeText(buffer));
-  else if (ext === 'xlsx') table = await readXlsx(buffer);
-  else throw new AttendanceFileError('รองรับเฉพาะไฟล์ .csv และ .xlsx (ถ้าเป็น .xls ให้บันทึกใหม่เป็น .xlsx)');
-
-  const find = (row: Cell[], names: readonly string[]) => row.findIndex((c) => names.includes(normalize(c)));
-  // ไฟล์จากเครื่องลงเวลามักมีหัวรายงานอยู่ก่อนหัวตาราง
-  const headerIndex = table.slice(0, 20).findIndex((r) => find(r, HEADERS.code) >= 0);
-  if (headerIndex < 0) throw new AttendanceFileError('ไม่พบคอลัมน์ "รหัสพนักงาน" (employee_code) ใน 20 แถวแรก');
-  const header = table[headerIndex];
-  const col = {
-    code: find(header, HEADERS.code),
-    clockIn: find(header, HEADERS.clockIn),
-    clockOut: find(header, HEADERS.clockOut),
-    date: find(header, HEADERS.date),
-    timestamp: find(header, HEADERS.timestamp),
-    direction: find(header, HEADERS.direction),
-  };
+  const { columns: col, rows: data } = await readTableFile(fileName, buffer, HEADERS, 'code', 'รหัสพนักงาน');
   const paired = col.clockIn >= 0 && col.clockOut >= 0;
   if (!paired && !(col.timestamp >= 0 && col.direction >= 0)) {
-    throw new AttendanceFileError(
+    throw new TableFileError(
       'หัวคอลัมน์ไม่ครบ ต้องมี "เวลาเข้า" กับ "เวลาออก" หรือ "วันเวลา" กับ "ประเภท" (IN/OUT)',
     );
   }
-
-  const data = table
-    .slice(headerIndex + 1)
-    .map((cells, i) => ({ row: headerIndex + 2 + i, cells }))
-    .filter(({ cells }) => cells.some((c) => !isBlank(c)));
-  if (data.length === 0) throw new AttendanceFileError('ไฟล์ไม่มีข้อมูลใต้หัวตาราง');
-  if (data.length > MAX_ROWS) throw new AttendanceFileError(`ไฟล์ยาวเกิน ${MAX_ROWS} แถว กรุณาแบ่งไฟล์`);
 
   const errors: RowError[] = [];
   const records: ParsedAttendance[] = [];
@@ -236,7 +106,7 @@ export async function parseAttendanceFile(fileName: string, buffer: Buffer, time
 
     if (!paired) {
       const at = parseDateTime(cells[col.timestamp] ?? null, timeZone);
-      const word = normalize(cells[col.direction] ?? null);
+      const word = normalizeCell(cells[col.direction] ?? null);
       if (!at) fail('อ่านวันเวลาไม่ได้ (ใช้ วัน/เดือน/ปี ชั่วโมง:นาที)');
       else if (!IN_WORDS.includes(word) && !OUT_WORDS.includes(word)) fail('ประเภทต้องเป็น IN หรือ OUT');
       else punches.push({ row, employeeCode, at, isIn: IN_WORDS.includes(word) });
@@ -251,18 +121,18 @@ export async function parseAttendanceFile(fileName: string, buffer: Buffer, time
     }
 
     if (col.date >= 0) {
-      const date = parseDate(cells[col.date] ?? null);
-      const inMin = isBlank(rawIn) ? null : parseTime(rawIn);
-      const outMin = isBlank(rawOut) ? null : parseTime(rawOut);
+      const date = parseDateCell(cells[col.date] ?? null);
+      const inMin = isBlank(rawIn) ? null : parseTimeCell(rawIn);
+      const outMin = isBlank(rawOut) ? null : parseTimeCell(rawOut);
       if (!date) fail('อ่านวันที่ไม่ได้ (ใช้ วัน/เดือน/ปี หรือ ปี-เดือน-วัน)');
       else if ((!isBlank(rawIn) && inMin === null) || (!isBlank(rawOut) && outMin === null)) {
         fail('อ่านเวลาไม่ได้ (ใช้ ชั่วโมง:นาที)');
       } else {
-        const outKey = inMin !== null && outMin !== null && outMin <= inMin ? shiftDateKey(date.key, 1) : date.key;
+        const outKey = inMin !== null && outMin !== null && outMin <= inMin ? shiftDateKey(date, 1) : date;
         push(
           row,
           employeeCode,
-          inMin === null ? null : zonedToUtc(date.key, inMin, timeZone),
+          inMin === null ? null : zonedToUtc(date, inMin, timeZone),
           outMin === null ? null : zonedToUtc(outKey, outMin, timeZone),
         );
       }

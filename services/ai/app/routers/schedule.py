@@ -5,7 +5,12 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
-from app.schemas import ConflictCheckRequest, ConflictCheckResult, ScheduleSuggestRequest, ScheduleSuggestResult
+from app.schemas import (
+    ConflictCheckRequest,
+    ConflictCheckResult,
+    ScheduleSuggestRequest,
+    ScheduleSuggestResult,
+)
 from app.solver.constraint_model import check_conflicts, solve_schedule
 
 router = APIRouter(prefix="/schedules", tags=["scheduling"])

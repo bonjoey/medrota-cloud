@@ -113,8 +113,8 @@ export const inputClass =
 export function Alert({ kind = 'error', children }: { kind?: 'error' | 'success' | 'info'; children: React.ReactNode }) {
   const styles: Record<string, string> = {
     error: 'bg-red-50 text-risk-critical',
-    success: 'bg-green-50 text-risk-normal',
-    info: 'bg-amber-50 text-risk-warning',
+    success: 'bg-green-50 text-green-800',
+    info: 'bg-amber-50 text-amber-900',
   };
   return <div className={`rounded-md px-3 py-2 text-sm ${styles[kind]}`}>{children}</div>;
 }

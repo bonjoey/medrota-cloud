@@ -19,6 +19,10 @@ import { ShiftSwapsModule } from './shift-swaps/shift-swaps.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { OvertimeModule } from './overtime/overtime.module';
+import { HolidaysModule } from './holidays/holidays.module';
+import { ForecastModule } from './forecast/forecast.module';
+import { FatigueModule } from './fatigue/fatigue.module';
+import { ExecutiveModule } from './executive/executive.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 
@@ -43,6 +47,10 @@ import { RolesGuard } from './common/guards/roles.guard';
     NotificationsModule,
     AttendanceModule,
     OvertimeModule,
+    HolidaysModule,
+    ForecastModule,
+    FatigueModule,
+    ExecutiveModule,
   ],
   providers: [
     // ลำดับสำคัญ: JwtAuthGuard ต้องรันก่อน RolesGuard เสมอ (ต้องมี req.user ก่อนจึงเช็ค role ได้)

@@ -1,5 +1,5 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 
@@ -59,6 +59,55 @@ export interface ConflictCheckResult {
   violations: ConflictViolation[];
 }
 
+export type RequiredByShift = Record<string, { RN: number; PN: number; NA: number }>;
+
+/** ต้องตรงกับ ForecastRequest / ForecastResponse ใน services/ai/app/schemas.py */
+export interface ForecastRequestPayload {
+  ward_id: string;
+  ward_type: string;
+  horizon_days: number;
+  history: Array<{ date: string; adc: number }>;
+  planned_admissions: Record<string, number>;
+  holidays: string[];
+  standard: {
+    patients_per_nurse: Record<string, number>;
+    skill_mix: { RN: number; PN: number; NA: number };
+    min_per_shift: number;
+    plan_level: string;
+  };
+}
+
+export interface ForecastResponsePayload {
+  model_version: string;
+  trained_through: string;
+  points: Array<{ date: string; p50: number; p90: number; required: RequiredByShift }>;
+  metrics: Record<string, number | null>;
+  feature_importance: Record<string, number>;
+  warnings: string[];
+}
+
+/** ต้องตรงกับ FatigueBatchRequest / FatigueScoreResult — เวลาเป็นเวลาท้องถิ่นไม่มี offset */
+export interface FatigueBatchPayload {
+  start_date: string;
+  end_date: string;
+  thresholds?: Record<string, { WARNING: number; CRITICAL: number }>;
+  people: Array<{
+    user_id: string;
+    ward_type: string;
+    shifts: Array<{ shift_date: string; start: string; end: string; is_night: boolean; is_estimate: boolean }>;
+  }>;
+}
+
+export interface FatigueScorePayload {
+  user_id: string;
+  score_date: string;
+  score: number;
+  factors: Record<string, number>;
+  causes: string[];
+  risk_level: 'NORMAL' | 'WARNING' | 'CRITICAL';
+  is_estimate: boolean;
+}
+
 /** ADR-0002: ชั้นเชื่อมต่อกับ services/ai (Python FastAPI) — ดู ai-service.module.ts */
 @Injectable()
 export class AiServiceClient {
@@ -78,6 +127,28 @@ export class AiServiceClient {
       throw new ServiceUnavailableException(
         'ระบบตรวจสอบกฎระเบียบ (AI Service) ไม่พร้อมใช้งานในขณะนี้ กรุณาลองใหม่อีกครั้ง',
       );
+    }
+  }
+
+  /** ฝึกและวัดผลย้อนหลังในคำขอเดียว ใช้เวลาหลายวินาทีต่อ Ward */
+  forecast(payload: ForecastRequestPayload) {
+    return this.post<ForecastResponsePayload>('/api/v1/ai/forecast', payload, 'คาดการณ์กำลังคน', 120_000);
+  }
+
+  scoreFatigue(payload: FatigueBatchPayload) {
+    return this.post<FatigueScorePayload[]>('/api/v1/ai/fatigue-score/batch', payload, 'คำนวณความเหนื่อยล้า', 60_000);
+  }
+
+  private async post<T>(path: string, payload: unknown, label: string, timeout: number): Promise<T> {
+    try {
+      return (await firstValueFrom(this.http.post<T>(path, payload, { timeout }))).data;
+    } catch (error) {
+      const { response, message } = error as AxiosError<{ detail?: unknown }>;
+      if (response?.status === 422 && typeof response.data?.detail === 'string') {
+        throw new BadRequestException(response.data.detail);
+      }
+      this.logger.error(`เรียก AI Service (${label}) ไม่สำเร็จ: ${message}`);
+      throw new ServiceUnavailableException(`ระบบ${label} (AI Service) ไม่พร้อมใช้งานในขณะนี้ กรุณาลองใหม่อีกครั้ง`);
     }
   }
 }

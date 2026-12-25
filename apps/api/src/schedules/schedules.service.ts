@@ -6,6 +6,7 @@ import { UpsertAssignmentDto } from './dto/upsert-assignment.dto';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchApprovedLeavesPayload } from '../common/utils/approved-leaves.util';
+import { FatigueService } from '../fatigue/fatigue.service';
 import { AiServiceClient, ConflictCheckResult } from '../ai-service/ai-service.client';
 
 interface ActorContext {
@@ -36,6 +37,7 @@ export class SchedulesService {
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
     private readonly aiServiceClient: AiServiceClient,
+    private readonly fatigue: FatigueService,
   ) {}
 
   async create(dto: CreateScheduleDto, actor: ActorContext) {
@@ -360,6 +362,8 @@ export class SchedulesService {
       where: { id },
       data: { publishedAt: new Date(), publishedById: actor.userId },
     });
+    // BP-05: ประกาศตารางแล้วต้องได้คะแนนความเหนื่อยล้าทุกครั้ง
+    await this.fatigue.calculateQuietly([{ month: schedule.month, year: schedule.year }], actor.hospitalId, schedule.wardId);
     return schedule;
   }
 

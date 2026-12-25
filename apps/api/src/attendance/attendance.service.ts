@@ -8,16 +8,17 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { FatigueService } from '../fatigue/fatigue.service';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
-import { dateFromKey, monthRange, toMinutes, zonedDateKey, zonedToUtc } from '../common/utils/zoned-time.util';
+import { dateFromKey, monthRange, monthsBetween, toMinutes, zonedDateKey, zonedToUtc } from '../common/utils/zoned-time.util';
 import {
-  AttendanceFileError,
   ParsedAttendance,
   ParseResult,
   parseAttendanceFile,
   qualityFlag,
   RowError,
 } from './attendance-file.parser';
+import { decodeFileName, TableFileError } from '../common/utils/table-file.util';
 import { AttendanceQueryDto, CorrectAttendanceDto, CreateAttendanceDto } from './dto/attendance.dto';
 
 export interface UploadedAttendanceFile {
@@ -39,6 +40,7 @@ export class AttendanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
+    private readonly fatigue: FatigueService,
   ) {}
 
   private async timeZoneOf(hospitalId: string): Promise<string> {
@@ -67,15 +69,13 @@ export class AttendanceService {
   /** dryRun = ตรวจไฟล์และบอกผลล่วงหน้า ไม่บันทึกอะไรเลย */
   async importFile(file: UploadedAttendanceFile, dryRun: boolean, actor: CurrentUserPayload) {
     const timeZone = await this.timeZoneOf(actor.hospitalId);
-    // multer อ่านชื่อไฟล์เป็น latin1 ทำให้ชื่อภาษาไทยเพี้ยน
-    const decodedName = Buffer.from(file.originalname, 'latin1').toString('utf8');
-    const fileName = (decodedName.includes('\uFFFD') ? file.originalname : decodedName).slice(0, 255);
+    const fileName = decodeFileName(file.originalname);
 
     let parsed: ParseResult;
     try {
       parsed = await parseAttendanceFile(fileName, file.buffer, timeZone);
     } catch (err) {
-      if (err instanceof AttendanceFileError) throw new BadRequestException(err.message);
+      if (err instanceof TableFileError) throw new BadRequestException(err.message);
       throw err;
     }
 
@@ -117,6 +117,11 @@ export class AttendanceService {
         { timeout: 60_000 },
       );
       await this.audit(actor, 'IMPORT', 'AttendanceImport', saved.id, undefined, { ...summary, errors: undefined });
+      const dates = [...plan.creates, ...plan.updates].map((r) => r.workDate).sort();
+      if (dates.length > 0) {
+        // BP-05: ได้เวลาจริงแล้ว คำนวณความเหนื่อยล้าใหม่แทนค่าประมาณจากแผน
+        await this.fatigue.calculateQuietly(monthsBetween(dates[0], dates[dates.length - 1]), actor.hospitalId);
+      }
       return { ...summary, id: saved.id, dryRun: false };
     } catch (err) {
       if (isUniqueViolation(err)) {

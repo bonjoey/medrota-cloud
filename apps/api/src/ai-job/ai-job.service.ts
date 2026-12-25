@@ -5,6 +5,9 @@ import { AiQueueService } from './ai-queue.service';
 import { CreateScheduleSuggestDto } from './dto/create-schedule-suggest.dto';
 import { CreateIncrementalResolveDto } from './dto/create-incremental-resolve.dto';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
+import { fetchForecastDemand } from '../forecast/forecast-demand.util';
+import { fetchPriorFatigueScores } from '../fatigue/fatigue-scores.util';
+import { dateFromKey, dateKeyOf, monthRange } from '../common/utils/zoned-time.util';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 
 interface AssignmentExplanation {
@@ -44,7 +47,7 @@ export class AiJobService {
 
   async enqueueScheduleSuggest(dto: CreateScheduleSuggestDto, actor: CurrentUserPayload) {
     assertWardScope(dto.wardId, actor);
-    const payload = await this.buildSuggestPayload(dto.wardId, dto.month, dto.year, actor);
+    const payload = await this.buildSuggestPayload(dto.wardId, dto.month, dto.year, actor, dto.useForecast ?? true);
 
     const aiJob = await this.prisma.aiJob.create({
       data: {
@@ -52,7 +55,7 @@ export class AiJobService {
         hospitalId: actor.hospitalId,
         wardId: dto.wardId,
         status: 'QUEUED',
-        requestPayload: payload as object,
+        requestPayload: this.withoutFatigue(payload),
       },
     });
 
@@ -73,7 +76,12 @@ export class AiJobService {
       afterJson: { status: aiJob.status, wardId: dto.wardId, month: dto.month, year: dto.year },
     });
 
-    return { aiJobId: aiJob.id, status: aiJob.status };
+    return { aiJobId: aiJob.id, status: aiJob.status, usesForecast: payload.required_fte.length > 0 };
+  }
+
+  /** คะแนนรายบุคคลส่งให้ Solver เท่านั้น ไม่เก็บใน AiJob เพราะผู้ดูแลระบบเปิดดู AiJob ได้ */
+  private withoutFatigue(payload: object): object {
+    return { ...payload, fatigue_scores: undefined };
   }
 
   /**
@@ -132,7 +140,7 @@ export class AiJobService {
         hospitalId: actor.hospitalId,
         wardId: schedule.wardId,
         status: 'QUEUED',
-        requestPayload: payload as object,
+        requestPayload: this.withoutFatigue(payload),
       },
     });
 
@@ -331,6 +339,7 @@ export class AiJobService {
     month: number,
     year: number,
     actor: CurrentUserPayload,
+    useForecast = false,
   ) {
     const ward = await this.prisma.ward.findFirst({ where: { id: wardId, hospitalId: actor.hospitalId } });
     if (!ward) throw new NotFoundException('ไม่พบ Ward ที่ระบุ');
@@ -346,6 +355,16 @@ export class AiJobService {
       this.prisma.leaveRequest.findMany({
         where: { status: 'APPROVED', user: { primaryWardId: wardId } },
       }),
+    ]);
+
+    const range = monthRange(year, month);
+    const [hospital, holidays, demand, fatigueScores] = await Promise.all([
+      this.prisma.hospital.findUniqueOrThrow({ where: { id: actor.hospitalId }, select: { maxHoursPerMonth: true } }),
+      this.prisma.publicHoliday.findMany({
+        where: { hospitalId: actor.hospitalId, date: { gte: dateFromKey(range.first), lt: dateFromKey(range.next) } },
+      }),
+      useForecast ? fetchForecastDemand(this.prisma, wardId, year, month) : null,
+      fetchPriorFatigueScores(this.prisma, wardId, year, month),
     ]);
 
     const dedupedRules = preferWardSpecificRules(rules);
@@ -378,7 +397,11 @@ export class AiJobService {
           start_date: l.startDate.toISOString().slice(0, 10),
           end_date: l.endDate.toISOString().slice(0, 10),
         })),
-      time_limit_seconds: 60,
+      holidays: holidays.map((h) => dateKeyOf(h.date)),
+      required_fte: demand ?? [],
+      fatigue_scores: fatigueScores,
+      max_hours_per_month: hospital.maxHoursPerMonth,
+      time_limit_seconds: 50,
     };
   }
 }

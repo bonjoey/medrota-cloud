@@ -105,6 +105,9 @@ export class UsersService {
         role: dto.role,
         positionLevel: dto.positionLevel,
         primaryWardId: dto.primaryWardId,
+        ...(dto.employmentEndDate !== undefined
+          ? { employmentEndDate: dto.employmentEndDate ? new Date(dto.employmentEndDate) : null }
+          : {}),
         ...(dto.password ? { passwordHash: this.authService.hashPassword(dto.password) } : {}),
       },
     });
