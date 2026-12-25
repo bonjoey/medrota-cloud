@@ -93,7 +93,27 @@ export class AiJobService {
       afterJson: { status: aiJob.status, wardId: dto.wardId, month: dto.month, year: dto.year },
     });
 
-    return { aiJobId: aiJob.id, status: aiJob.status, usesForecast: payload.required_fte.length > 0 };
+    return {
+      aiJobId: aiJob.id,
+      status: aiJob.status,
+      usesForecast: payload.required_fte.length > 0,
+      shiftsWithoutRequirement: await this.shiftsWithoutRequirement(actor.hospitalId, payload),
+    };
+  }
+
+  /** เวรที่ไม่มีทั้งผลคาดการณ์และกฎขั้นต่ำ: ตัวจัดเวรไม่รู้ว่าต้องใช้กี่คน จึงอาจปล่อยว่างทั้งเดือน */
+  private async shiftsWithoutRequirement(
+    hospitalId: string,
+    payload: Awaited<ReturnType<AiJobService['buildSuggestPayload']>>,
+  ): Promise<string[]> {
+    const required = new Set([
+      ...payload.required_fte.map((n) => n.shift_type_code),
+      ...payload.rules
+        .filter((r) => r.rule_type === 'HARD' && r.rule_key === 'MIN_STAFF_PER_SHIFT' && Number(r.parameters?.min) > 0)
+        .map((r) => String(r.parameters.shiftCode)),
+    ]);
+    const shiftTypes = await this.prisma.shiftType.findMany({ where: { hospitalId }, orderBy: { startTime: 'asc' } });
+    return shiftTypes.filter((s) => !required.has(s.code)).map((s) => s.name);
   }
 
   /** คะแนนรายบุคคลส่งให้ Solver เท่านั้น ไม่เก็บใน AiJob เพราะผู้ดูแลระบบเปิดดู AiJob ได้ */
