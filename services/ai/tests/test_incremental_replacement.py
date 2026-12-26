@@ -76,3 +76,23 @@ def test_existing_double_shift_is_kept_and_not_extended():
     assert {("u1", DAY, "MORNING"), ("u1", DAY, "NIGHT")} <= got
     assert len([g for g in got if g[0] == "u3" and g[1] == date(2026, 11, 9)]) == 3
     assert ("u5", DAY, "MORNING") in got  # u3 เพิ่งขึ้น 3 เวรต่อกัน จึงต้องเป็น u5
+
+
+def test_replacement_never_works_the_morning_after_a_night():
+    """ไม่มีแถวกฎพักไม่พอ: คนที่เพิ่งลงเวรดึกต้องไม่ถูกเลือกมาแทนเวรเช้า"""
+    base = _request(["u0", "u4", "u5"]).model_dump()
+    night = {"assignment_id": "n", "user_id": "u3", "date": date(2026, 11, 9), "shift_type_code": "NIGHT"}
+    request = ScheduleSuggestRequest(**{**base, "fixed_assignments": [*base["fixed_assignments"], night]})
+    assert solve_schedule(request).status == "INFEASIBLE"
+
+
+def test_first_morning_skips_whoever_worked_the_last_night_of_the_previous_month():
+    base = _request([]).model_dump()
+    first = date(2026, 11, 1)
+    request = ScheduleSuggestRequest(**{
+        **base, "fixed_assignments": [], "resolve_window": None, "keep_assigned_in_window": False,
+        "required_fte": [{"date": first, "shift_type_code": "MORNING", "rn": 5, "pn": 0, "na": 0}],
+        "adjacent_assignments": [{"assignment_id": "o", "user_id": "u2", "date": date(2026, 10, 31), "shift_type_code": "NIGHT"}],
+    })
+    got = {a.user_id for a in solve_schedule(request).assignments if a.date == first and a.shift_type_code == "MORNING"}
+    assert got == {"u0", "u1", "u3", "u4", "u5"}

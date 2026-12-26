@@ -194,6 +194,24 @@ export default function SchedulingRulesPage() {
               </tr>
             </thead>
             <tbody>
+              {[
+                'ห้ามขึ้นเวรเช้าต่อจากเวรดึกทันที',
+                ...(rules.some((r) => r.ruleKey === 'MAX_CONSECUTIVE_SHIFTS' && r.isActive) ? [] : ['ขึ้นเวรติดกันโดยไม่พักได้ไม่เกิน 3 เวร (เปลี่ยนตัวเลขได้ด้วยการเพิ่มกฎ)']),
+              ].map((name) => (
+                <tr key={name} className="border-b border-gray-100 bg-gray-50">
+                  <td className="px-4 py-3">
+                    <Badge color="#DC2626">บังคับ</Badge>
+                  </td>
+                  <td className="px-4 py-3">{name}</td>
+                  <td className="px-4 py-3">ทั้งโรงพยาบาล</td>
+                  <td className="px-4 py-3">—</td>
+                  <td className="px-4 py-3">—</td>
+                  <td className="px-4 py-3">
+                    <Badge color="#16A34A">ใช้งาน</Badge>
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink-muted">กฎของระบบ ปิดหรือลบไม่ได้</td>
+                </tr>
+              ))}
               {rules.map((r) => (
                 <tr key={r.id} className="border-b border-gray-100">
                   <td className="px-4 py-3">

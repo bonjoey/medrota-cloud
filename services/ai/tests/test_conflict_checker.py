@@ -155,7 +155,7 @@ def test_three_shifts_in_a_day_are_allowed():
 
 def test_fourth_shift_in_a_row_is_blocked():
     day = [("2026-01-05", c) for c in ("MORNING", "AFTERNOON", "NIGHT")]
-    assert _keys([*day, ("2026-01-06", "MORNING")]) == ["MAX_CONSECUTIVE_SHIFTS"]
+    assert _keys([*day, ("2026-01-06", "MORNING")]) == ["MAX_CONSECUTIVE_SHIFTS", "MIN_REST_HOURS"]
     assert _keys([*day, ("2026-01-06", "AFTERNOON")]) == []
 
 
@@ -170,7 +170,7 @@ def test_consecutive_limit_follows_the_rule_row():
 
 def test_chain_across_months_counts():
     before = [_a(f"p{c}", "u1", "2025-12-31", c) for c in ("MORNING", "AFTERNOON", "NIGHT")]
-    assert _keys([("2026-01-01", "MORNING")], adjacent_assignments=before) == ["MAX_CONSECUTIVE_SHIFTS"]
+    assert _keys([("2026-01-01", "MORNING")], adjacent_assignments=before) == ["MAX_CONSECUTIVE_SHIFTS", "MIN_REST_HOURS"]
     assert _keys([("2026-01-03", "MORNING")], adjacent_assignments=before) == []
 
 
@@ -178,3 +178,9 @@ def test_rest_rule_sees_every_shift_of_a_day():
     rest = SchedulingRule(rule_key="MIN_REST_HOURS", rule_type="HARD", parameters={})
     shifts = [("2026-01-05", "NIGHT"), ("2026-01-05", "MORNING"), ("2026-01-06", "MORNING")]
     assert _keys(shifts, [rest]) == ["MIN_REST_HOURS"]
+
+
+def test_morning_right_after_night_is_blocked_without_a_rule_row():
+    assert _keys([("2026-01-05", "NIGHT"), ("2026-01-06", "MORNING")]) == ["MIN_REST_HOURS"]
+    assert _keys([("2026-01-05", "AFTERNOON"), ("2026-01-05", "NIGHT"), ("2026-01-06", "MORNING")]) == ["MIN_REST_HOURS"]
+    assert _keys([("2026-01-05", "NIGHT"), ("2026-01-06", "AFTERNOON")]) == []

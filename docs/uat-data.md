@@ -39,7 +39,7 @@ docker compose exec api node dist-demo/prisma/seed-uat.js
 
 ## ทดสอบอัตโนมัติ
 
-`tests/uat/run_uat.py` กดผ่านหน้าจอจริงตามรายการทดสอบ 63 ข้อ และเก็บภาพหน้าจอทุกข้อ ต้องเริ่มจากฐานข้อมูลที่เพิ่งรัน `seed-uat` และห้ามใช้กับระบบที่มีข้อมูลจริง
+`tests/uat/run_uat.py` กดผ่านหน้าจอจริงตามรายการทดสอบ 65 ข้อ และเก็บภาพหน้าจอทุกข้อ ต้องเริ่มจากฐานข้อมูลที่เพิ่งรัน `seed-uat` และห้ามใช้กับระบบที่มีข้อมูลจริง
 
 ```bash
 pip install playwright openpyxl && playwright install chromium
@@ -47,3 +47,14 @@ python tests/uat/run_uat.py --base http://localhost:3000 --out uat-result
 ```
 
 ตัวเลขที่ตรวจอ้างอิงข้อมูลที่สร้างด้วย `DEMO_TODAY=2026-12-25`
+
+## ใช้ตารางจริงของหอผู้ป่วยแทนข้อมูลจำลอง
+
+`import-ward-month.js` ล้างข้อมูลทั้งหมดแล้วใส่โรงพยาบาล เจ้าหน้าที่ และตารางเวร 1 เดือนจากไฟล์ `*.real.json` (รูปแบบอยู่ต้นไฟล์ `apps/api/prisma/import-ward-month.ts`) ไฟล์มีชื่อบุคคลจริง ห้ามใส่ใน Git
+
+```bash
+docker compose cp <ไฟล์>.real.json api:/tmp/ward.real.json
+docker compose exec api node dist-demo/prisma/import-ward-month.js /tmp/ward.real.json --wipe
+```
+
+เวลาลงงานถูกสร้างให้ตรงตามตาราง เพราะใบรายงานไม่มีเวลาสแกนจริง

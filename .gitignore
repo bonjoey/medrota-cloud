@@ -23,3 +23,5 @@ dump.rdb
 *.tsbuildinfo
 
 uat-result/
+# ข้อมูลจริงของโรงพยาบาล ห้ามขึ้น Git
+*.real.json

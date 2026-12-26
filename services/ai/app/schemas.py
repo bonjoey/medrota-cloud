@@ -66,6 +66,7 @@ class ScheduleSuggestRequest(BaseModel):
     keep_assigned_in_window: bool = False  # หาคนแทนผู้ลา: คนที่มีเวรในช่วงนั้นอยู่แล้วต้องได้เวรเดิม เติมได้เฉพาะที่ว่าง
     required_fte: list[RequiredFte] = []  # จาก FR-AI02 — Hard Constraint เพิ่มจากขั้นต่ำใน rules
     max_hours_per_month: int | None = None  # FR-A05
+    adjacent_assignments: list[ConflictCheckAssignment] = []  # เวรวันท้ายเดือนก่อน/วันแรกเดือนถัดไป กันดึกต่อเช้าข้ามเดือน
     fatigue_scores: dict[str, float] = {}  # user_id -> score ล่าสุด (Soft Constraint วงจรปิด)
     holidays: list[date] = []  # วันหยุดราชการ ใช้กับ HOLIDAY_SHIFT_FAIRNESS (ว่าง = นับเฉพาะเสาร์-อาทิตย์)
     objective_weights: dict[str, float] = {}  # ผู้บริหารปรับได้ (PRD ขั้นที่ 2)

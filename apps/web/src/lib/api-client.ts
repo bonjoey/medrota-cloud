@@ -234,6 +234,8 @@ export interface ScheduleAssignment {
   isManualOverride: boolean;
   /** เวรนี้เป็น OT ทั้งเวร */
   isOvertime: boolean;
+  /** ติ๊ก OT หลังประกาศ มีผลเฉพาะรายงาน OT */
+  overtimeClaimed: boolean;
 }
 
 export interface ScheduleSummaryRow {
@@ -450,6 +452,8 @@ export const schedulesApi = {
   summary: (id: string) => get<ScheduleSummaryRow[]>(`/schedules/${id}/summary`),
   upsertAssignment: (id: string, data: { userId: string; shiftTypeId: string; date: string; isOvertime?: boolean; assignmentId?: string; add?: boolean }) =>
     put<ScheduleAssignment>(`/schedules/${id}/assignments`, data),
+  claimOvertime: (id: string, assignmentId: string, claimed: boolean) =>
+    patch<ScheduleAssignment>(`/schedules/${id}/assignments/${assignmentId}/overtime`, { claimed }),
   removeAssignment: (id: string, assignmentId: string) => del(`/schedules/${id}/assignments/${assignmentId}`),
   checkConflicts: (id: string) => post<ConflictCheckResult>(`/schedules/${id}/check-conflicts`),
   changeLogs: (id: string) => get<ScheduleChangeLog[]>(`/schedules/${id}/change-logs`),

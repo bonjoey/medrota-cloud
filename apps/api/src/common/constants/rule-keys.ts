@@ -5,6 +5,7 @@
  * ฝั่ง NestJS ที่ใช้ตรวจสอบตอนบันทึก SchedulingRule และใช้ populate ตัวเลือกบน UI
  *
  * NO_DOUBLE_BOOKING (เวรเวลาทับกัน) ไม่อยู่ใน list นี้เพราะบังคับเสมอ ไม่ต้องสร้างแถว SchedulingRule
+ * เวรดึกต่อเวรเช้าทันทีก็บังคับเสมอเช่นกัน ส่วนแถว MIN_REST_HOURS ห้ามทุกเวรในวันถัดจากเวรดึก
  *
  * APPROVED_LEAVE_BLOCK พึ่งพา LeaveRequest ซึ่งอยู่ใน MVP 3 (Sprint 9) — ใส่ไว้ล่วงหน้า
  * เพื่อให้ workshop Sprint 0 บันทึกไว้ได้ แต่ Conflict Check ของ Sprint 3 จะยังข้ามการ

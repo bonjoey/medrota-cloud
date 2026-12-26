@@ -222,6 +222,17 @@ export default function ScheduleDetailPage() {
     setSchedule((prev) => prev && { ...prev, assignments: prev.assignments.filter((a) => a.id !== assignmentId) });
   }
 
+  async function toggleClaim(assignmentId: string, claimed: boolean) {
+    setActionError(null);
+    try {
+      await schedulesApi.claimOvertime(schedule!.id, assignmentId, claimed);
+      setSchedule((prev) => prev && { ...prev, assignments: prev.assignments.map((a) => (a.id === assignmentId ? { ...a, overtimeClaimed: claimed } : a)) });
+    } catch (err) {
+      closeCell();
+      setActionError(err instanceof ApiError ? err.message : 'บันทึก OT ไม่สำเร็จ');
+    }
+  }
+
   async function handleDrop(userId: string, date: string, shiftTypeId: string) {
     setActionError(await saveDays(userId, [date], shiftTypeId));
   }
@@ -630,6 +641,11 @@ export default function ScheduleDetailPage() {
               wardName={schedule.ward?.name}
               onClose={closeCell}
               onEdit={editable ? (assignmentId) => setOpenCell({ ...openCell, mode: 'edit', assignmentId }) : undefined}
+              claims={
+                schedule.status === 'PUBLISHED' && canEditSchedule(user.role)
+                  ? { ids: new Set(schedule.assignments.filter((a) => a.overtimeClaimed).map((a) => a.id)), onToggle: toggleClaim }
+                  : undefined
+              }
               onAdd={editable && openShifts.length < shiftTypes.length ? () => setOpenCell({ ...openCell, mode: 'add' }) : undefined}
               onDelete={
                 editable

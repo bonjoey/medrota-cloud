@@ -67,6 +67,7 @@ export function ShiftCard({
   onEdit,
   onDelete,
   onAdd,
+  claims,
   onClose,
 }: {
   person: RosterPerson;
@@ -77,8 +78,11 @@ export function ShiftCard({
   onEdit?: (id: string) => void;
   onDelete?: (id: string) => void;
   onAdd?: () => void;
+  /** ตารางที่ประกาศแล้ว: ติ๊ก OT เพื่อรายงาน OT เท่านั้น */
+  claims?: { ids: Set<string>; onToggle: (id: string, claimed: boolean) => void };
   onClose: () => void;
 }) {
+  const claimable = claims ? shifts.filter((s) => !s.overtime) : [];
   const which = (s: RosterShift) => (shifts.length > 1 ? s.shift.name : 'เวรนี้');
   return (
     <div className="p-3">
@@ -126,6 +130,17 @@ export function ShiftCard({
       <p className="mt-2 flex items-center gap-2 text-sm font-medium">
         <CalendarIcon className="h-4 w-4" /> {formatDate(date)}
       </p>
+      {claims && claimable.length > 0 && (
+        <div className="mt-3 border-t border-gray-200 pt-2">
+          {claimable.map((s) => (
+            <label key={s.id} className="flex items-center gap-2 py-1 text-base">
+              <input type="checkbox" className="h-5 w-5" checked={claims.ids.has(s.id)} onChange={(e) => claims.onToggle(s.id, e.target.checked)} />
+              นับ{s.shift.name}เป็น OT
+            </label>
+          ))}
+          <p className="text-xs text-ink-muted">มีผลเฉพาะรายงาน OT ตารางเวรและรายงานปฏิบัติงานไม่เปลี่ยน ต้องคำนวณ OT ของเดือนนี้ใหม่จึงจะขึ้นในรายงาน</p>
+        </div>
+      )}
       {onAdd && (
         <button type="button" onClick={onAdd} className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg border border-brand px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand-mist">
           <PlusIcon className="h-4 w-4" /> เพิ่มเวรในวันนี้

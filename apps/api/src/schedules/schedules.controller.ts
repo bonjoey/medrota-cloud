@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { SchedulesService } from './schedules.service';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpsertAssignmentDto } from './dto/upsert-assignment.dto';
+import { ClaimOvertimeDto } from './dto/claim-overtime.dto';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { AiJobService } from '../ai-job/ai-job.service';
@@ -78,6 +79,17 @@ export class SchedulesController {
     @CurrentUser() actor: CurrentUserPayload,
   ) {
     return this.schedulesService.upsertAssignment(id, dto, actor);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
+  @Patch(':id/assignments/:assignmentId/overtime')
+  claimOvertime(
+    @Param('id') id: string,
+    @Param('assignmentId') assignmentId: string,
+    @Body() dto: ClaimOvertimeDto,
+    @CurrentUser() actor: CurrentUserPayload,
+  ) {
+    return this.schedulesService.claimOvertime(id, assignmentId, dto.claimed, actor);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)

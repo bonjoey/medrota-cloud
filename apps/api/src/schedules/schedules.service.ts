@@ -244,6 +244,33 @@ export class SchedulesService {
     return assignment;
   }
 
+  /** ติ๊ก OT หลังประกาศตาราง: นับเป็น OT ในรายงาน OT เท่านั้น คนและเวรในตารางคงเดิม */
+  async claimOvertime(scheduleId: string, assignmentId: string, claimed: boolean, actor: ActorContext) {
+    const schedule = await this.getScheduleOrThrow(scheduleId, actor);
+    if (schedule.status !== 'PUBLISHED') throw new ConflictException('ตารางนี้ยังไม่ประกาศ ให้ติ๊ก OT ตอนกำหนดเวร');
+    const before = await this.prisma.scheduleAssignment.findFirst({ where: { id: assignmentId, scheduleId } });
+    if (!before) throw new NotFoundException('ไม่พบช่องเวรที่ระบุ');
+    if (before.isOvertime) throw new ConflictException('เวรนี้เป็น OT ในตารางที่ประกาศแล้ว แก้ไม่ได้');
+    return this.prisma.$transaction(async (tx) => {
+      // ล็อกรอบเดียวกับตอนปิดรอบ ไม่ให้ติ๊กแทรกระหว่างปิด
+      const [period] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text AS status FROM overtime_periods
+        WHERE "hospitalId" = ${actor.hospitalId} AND month = ${schedule.month} AND year = ${schedule.year} FOR UPDATE`;
+      if (period?.status === 'CLOSED') {
+        throw new ConflictException('รอบ OT ของเดือนนี้ปิดแล้ว ให้ใช้รายการปรับปรุงในรอบถัดไป');
+      }
+      const after = await tx.scheduleAssignment.update({
+        where: { id: assignmentId },
+        data: { overtimeClaimed: claimed },
+        include: { shiftType: true, user: { select: { fullName: true, employeeCode: true } } },
+      });
+      await tx.scheduleChangeLog.create({
+        data: { scheduleId, changedById: actor.userId, changeType: 'MANUAL_EDIT', beforeJson: before as object, afterJson: after as object },
+      });
+      return after;
+    });
+  }
+
   async removeAssignment(scheduleId: string, assignmentId: string, actor: ActorContext) {
     const schedule = await this.getScheduleOrThrow(scheduleId, actor);
     if (schedule.status === 'PUBLISHED') {
