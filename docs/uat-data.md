@@ -36,3 +36,14 @@ docker compose exec api node dist-demo/prisma/seed-uat.js
 | ศัลยกรรม | ยังไม่มี | สร้างตารางเองและให้ AI จัด |
 
 ไฟล์นำเข้าที่มีแถวผิดปนอยู่: `docs/samples/uat/`
+
+## ทดสอบอัตโนมัติ
+
+`tests/uat/run_uat.py` กดผ่านหน้าจอจริงตามรายการทดสอบ 58 ข้อ และเก็บภาพหน้าจอทุกข้อ ต้องเริ่มจากฐานข้อมูลที่เพิ่งรัน `seed-uat` และห้ามใช้กับระบบที่มีข้อมูลจริง
+
+```bash
+pip install playwright openpyxl && playwright install chromium
+python tests/uat/run_uat.py --base http://localhost:3000 --out uat-result
+```
+
+ตัวเลขที่ตรวจอ้างอิงข้อมูลที่สร้างด้วย `DEMO_TODAY=2026-12-25`

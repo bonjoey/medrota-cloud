@@ -1,0 +1,1243 @@
+"""ชุดทดสอบ UAT อัตโนมัติ กดผ่านหน้าจอจริงตามรายการทดสอบ 58 ข้อ (ดู docs/uat-data.md)
+
+ต้องเริ่มจากฐานข้อมูลใหม่ที่รัน seed-uat แล้ว เพราะการทดสอบอนุมัติและแก้ไขข้อมูลจริงในระบบ
+ห้ามรันกับระบบที่มีข้อมูลจริง
+
+  pip install playwright openpyxl && playwright install chromium
+  python tests/uat/run_uat.py --base http://localhost:3000 --out uat-result
+"""
+import argparse
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+SAMPLES = ROOT / 'docs/samples/uat'
+ap = argparse.ArgumentParser()
+ap.add_argument('--base', default='http://localhost:3000')
+ap.add_argument('--out', default='uat-result')
+ap.add_argument('--password', default=os.environ.get('UAT_PASSWORD', 'Nurse1234'))
+ap.add_argument('--chrome', default=os.environ.get('CHROME_PATH'))
+args = ap.parse_args()
+OUT = Path(args.out)
+(OUT / 'shots').mkdir(parents=True, exist_ok=True)
+S, A, H, N = 'UAT-SUPER', 'UAT-ADMIN', 'MED1-01', 'MED1-02'
+JAN = 'มกราคม 2570'
+MED1, MED2, SURG = 'หอผู้ป่วยอายุรกรรม 1', 'หอผู้ป่วยอายุรกรรม 2', 'หอผู้ป่วยศัลยกรรม'
+
+TESTS = {}
+results = []
+state = {}
+
+
+def test(no, user=None):
+    def deco(fn):
+        TESTS[no] = (fn, user)
+        return fn
+    return deco
+
+
+class Run:
+    """ตัวช่วยของข้อทดสอบหนึ่งข้อ: เปิดหน้า ถ่ายภาพ และยืนยันผล"""
+
+    def __init__(self, no, browser, sessions):
+        self.no, self.browser, self.sessions, self.shots = no, browser, sessions, []
+        self.page = None
+
+    def fresh(self, **kw):
+        ctx = self.browser.new_context(**{'viewport': {'width': 1440, 'height': 900}, 'timezone_id': 'Asia/Bangkok', 'locale': 'th-TH', 'accept_downloads': True, **kw})
+        self.page = ctx.new_page()
+        self.page.set_default_timeout(20000)
+        expect.set_options(timeout=20000)
+        return self.page
+
+    def submit_login(self, code, password=None):
+        g = self.page
+        g.goto(args.base + '/login')
+        g.wait_for_load_state('networkidle')
+        g.fill('#employeeCodeOrEmail', code)
+        g.fill('#password', password or args.password)
+        with g.expect_response(lambda r: '/auth/login' in r.url):
+            g.click('button[type=submit]')
+        g.wait_for_timeout(600)
+
+    def login(self, code, password=None):
+        if code not in self.sessions:
+            self.fresh()
+            self.submit_login(code, password)
+            self.page.wait_for_url('**/dashboard')
+            self.sessions[code] = self.page
+        self.page = self.sessions[code]
+        return self.page
+
+    def open(self, path):
+        self.page.goto(args.base + path)
+        self.page.wait_for_load_state('networkidle')
+        self.page.wait_for_timeout(300)
+        return self.page
+
+    def shot(self, target=None):
+        if target is not None:
+            target.scroll_into_view_if_needed()
+        self.page.wait_for_timeout(350)
+        f = f'{self.no:02d}-{len(self.shots) + 1}.png'
+        self.page.screenshot(path=OUT / 'shots' / f)
+        self.shots.append(f)
+
+
+def field(scope, label):
+    box = scope.locator('div.space-y-1').filter(has=(scope if hasattr(scope, 'goto') else scope.page).locator('label', has_text=re.compile('^' + re.escape(label)))).last
+    return box.locator('input, select, textarea').first
+
+
+def modal(g):
+    return g.locator('div.fixed.inset-0').last
+
+
+def btn(scope, name, exact=True):
+    return scope.get_by_role('button', name=name, exact=exact)
+
+
+def set_period(g, month, year_be):
+    g.get_by_label('เดือน', exact=True).select_option(label=month)
+    g.get_by_label('ปี', exact=True).select_option(label=str(year_be))
+    g.wait_for_load_state('networkidle')
+    g.wait_for_timeout(500)
+
+
+def open_schedule(t, ward, month=JAN):
+    g = t.open('/schedules')
+    g.locator('tbody tr').filter(has_text=ward).filter(has_text=month).get_by_role('link').click()
+    g.wait_for_url('**/schedules/*')
+    btn(g, 'ตรวจกฎการจัดเวร').wait_for()
+    g.locator('tbody td button').first.wait_for()
+    return g
+
+
+def status(g):
+    return g.locator('main span.rounded-full').first.inner_text()
+
+
+def check_rules(g):
+    with g.expect_response(lambda r: 'check-conflicts' in r.url):
+        btn(g, 'ตรวจกฎการจัดเวร').click()
+    g.get_by_text(re.compile('ไม่พบความขัดแย้ง|พบความขัดแย้ง')).first.wait_for()
+    g.wait_for_timeout(300)
+    return [x.strip() for x in g.locator('main ul.list-disc > li').all_inner_texts()]
+
+
+def grid(g):
+    """{(ชื่อ, วันที่): เวร} จากป้ายของแต่ละช่องในตาราง"""
+    cells = {}
+    for label in g.locator('tbody td button[aria-label]').evaluate_all('els => els.map(e => e.getAttribute("aria-label"))'):
+        m = re.match(r'(.+) วันที่ (\d+) (.*)$', label)
+        if m:
+            cells[(m[1], int(m[2]))] = re.sub(r'^(เวร\S+).*', r'\1', m[3])
+    return cells
+
+
+def shifts_only(cells):
+    return {k: v for k, v in cells.items() if v.startswith('เวร')}
+
+
+def nav_links(g):
+    closed = g.locator('nav[aria-label="เมนูหลัก"] button[aria-expanded="false"]')
+    while closed.count():
+        closed.first.click()
+        g.wait_for_timeout(100)
+    return g.locator('nav[aria-label="เมนูหลัก"] a').all_inner_texts()
+
+
+def names(t):
+    """รหัส → ชื่อ จากหน้าผู้ใช้งาน"""
+    if 'names' not in state:
+        keep = t.page
+        t.login(S)
+        g = t.open('/users')
+        g.locator('tbody tr').first.wait_for()
+        state['names'] = dict(g.locator('tbody tr').evaluate_all('rs => rs.map(r => [r.cells[0].innerText.trim(), r.cells[1].innerText.trim()])'))
+        t.page = keep
+    return state['names']
+
+
+# ---------- เข้าระบบ ----------
+@test(1, S)
+def _(t):
+    links = nav_links(t.open('/dashboard'))
+    need = ['ตารางเวร', 'ตรวจและเบิก OT', 'ภาพรวมผู้บริหาร', 'ผู้ใช้งาน', 'ตั้งค่าโรงพยาบาล']
+    t.shot()
+    assert all(x in links for x in need), links
+    return f'เห็นเมนู {len(links)} รายการ รวมตั้งค่าโรงพยาบาล'
+
+
+@test(2, N)
+def _(t):
+    links = nav_links(t.open('/dashboard'))
+    t.shot()
+    bad = [x for x in ['ผู้ใช้งาน', 'ตรวจและเบิก OT', 'ภาพรวมผู้บริหาร'] if x in links]
+    assert not bad, bad
+    return f'เห็นเมนู {len(links)} รายการ ไม่มี 3 เมนูที่ห้าม'
+
+
+@test(3)
+def _(t):
+    t.fresh()
+    for _i in range(5):
+        t.submit_login('MED2-02', 'WrongPass99')
+    t.submit_login('MED2-02')
+    msg = t.page.locator('form p.text-risk-critical').inner_text()
+    t.shot()
+    assert 'ล็อก' in msg, msg
+    return msg
+
+
+@test(4)
+def _(t):
+    t.fresh()
+    t.submit_login('ER-04')
+    t.shot()
+    assert '/login' in t.page.url
+    return 'ข้อความที่เห็น: ' + t.page.locator('form p.text-risk-critical').inner_text()
+
+
+@test(5)
+def _(t):
+    g = t.fresh()
+    t.submit_login('UAT-NEW')
+    g.wait_for_url('**/change-password*')
+    field(g, 'รหัสผ่านปัจจุบัน').fill(args.password)
+    field(g, 'รหัสผ่านใหม่').fill('abc')
+    field(g, 'ยืนยันรหัสผ่านใหม่').fill('abc')
+    g.click('button[type=submit]')
+    g.wait_for_timeout(600)
+    t.shot()
+    assert 'change-password' in g.url
+    why = field(g, 'รหัสผ่านใหม่').evaluate('e => e.checkValidity()')
+    assert why is False or g.locator('form .bg-red-50').count()
+    return 'ถูกพามาหน้าเปลี่ยนรหัสผ่านทันที และ abc ถูกปฏิเสธ'
+
+
+# ---------- ตั้งค่าระบบ ----------
+@test(6, S)
+def _(t):
+    g = t.open('/users')
+    btn(g, '+ เพิ่มผู้ใช้').click()
+    m = modal(g)
+    field(m, 'รหัสประจำตัว').fill('AUTO-01')
+    field(m, 'ชื่อ-สกุล').fill('ทดสอบ อัตโนมัติ')
+    field(m, 'รหัสผ่านเริ่มต้น').fill(args.password)
+    btn(m, 'บันทึก').click()
+    row = g.locator('tbody tr').filter(has_text='AUTO-01')
+    row.wait_for()
+    btn(row, 'แก้ไข').click()
+    field(modal(g), 'ชื่อ-สกุล').fill('ทดสอบ แก้ชื่อแล้ว')
+    btn(modal(g), 'บันทึก').click()
+    expect(row).to_contain_text('ทดสอบ แก้ชื่อแล้ว')
+    btn(row, 'ระงับ').click()
+    btn(row, 'คืนสิทธิ์').wait_for()
+    t.shot(row)
+    btn(row, 'คืนสิทธิ์').click()
+    btn(row, 'ระงับ').wait_for()
+    t.shot(row)
+    state.pop('names', None)
+    return 'เพิ่ม AUTO-01 แก้ชื่อ ระงับ และคืนสิทธิ์ได้'
+
+
+@test(7, H)
+def _(t):
+    g = t.open('/users')
+    g.locator('tbody tr').first.wait_for()
+    t.shot()
+    assert btn(g, '+ เพิ่มผู้ใช้').count() == 0
+    return f"เห็น {g.locator('tbody tr').count()} คน ไม่มีปุ่มเพิ่มผู้ใช้"
+
+
+def try_delete(t, path, text):
+    g = t.open(path)
+    g.once('dialog', lambda d: d.accept())
+    row = g.locator('tbody tr').filter(has_text=text).first
+    btn(row, 'ลบ').click()
+    msg = g.locator('main .bg-red-50').first
+    msg.wait_for()
+    t.shot(msg)
+    assert row.count() == 1
+    return msg.inner_text()
+
+
+@test(8, S)
+def _(t):
+    return try_delete(t, '/wards', MED1)
+
+
+@test(9, S)
+def _(t):
+    return try_delete(t, '/shift-types', 'เวรเช้า')
+
+
+@test(10, S)
+def _(t):
+    g = t.open('/scheduling-rules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    before = rows.count()
+    btn(g, '+ เพิ่มกฎ').click()
+    m = modal(g)
+    field(m, 'ใช้กับหอผู้ป่วย').select_option(label=SURG)
+    field(m, 'ประเภทเวร').select_option(index=1)
+    field(m, 'จำนวนขั้นต่ำ').fill('1')
+    btn(m, 'บันทึก').click()
+    expect(rows).to_have_count(before + 1)
+    row = rows.filter(has_text=SURG)
+    btn(row, 'แก้ไข').click()
+    field(modal(g), 'จำนวนขั้นต่ำ').fill('2')
+    btn(modal(g), 'บันทึก').click()
+    expect(row).to_contain_text('"min":2')
+    t.shot(row)
+    g.once('dialog', lambda d: d.accept())
+    btn(row, 'ลบ').click()
+    expect(rows).to_have_count(before)
+    t.shot()
+    return f'กฎเดิม {before} ข้อ เพิ่ม แก้ และลบแล้วกลับมาเท่าเดิม'
+
+
+@test(11, S)
+def _(t):
+    g = t.open('/holidays')
+    g.get_by_label('ปี', exact=True).select_option(label='2569')
+    btn(g, 'เติมวันหยุดราชการ').click()
+    items = g.locator('main ul li')
+    items.first.wait_for()
+    g.wait_for_timeout(1000)
+    n = items.count()
+    g.get_by_label('วันที่', exact=True).fill('2026-12-30')
+    g.get_by_label('ชื่อวันหยุด').fill('วันหยุดทดสอบ')
+    btn(g, 'เพิ่ม').click()
+    mine = items.filter(has_text='วันหยุดทดสอบ')
+    mine.wait_for()
+    t.shot(mine)
+    btn(mine, 'ลบ').click()
+    expect(mine).to_have_count(0)
+    assert n > 10, n
+    return f'ปี 2569 มี {n} วัน เพิ่มและลบเองได้'
+
+
+@test(12, S)
+def _(t):
+    g = t.open('/hospital-settings')
+    f = field(g, 'ชื่อโรงพยาบาล')
+    old = f.input_value()
+    f.fill('โรงพยาบาลทดสอบ')
+    g.locator('main button[type=submit]').click()
+    g.locator('main .bg-green-50').wait_for()
+    g.wait_for_timeout(800)
+    now = 'โรงพยาบาลทดสอบ' in g.locator('header').inner_text()
+    t.shot()
+    g.reload()
+    g.wait_for_load_state('networkidle')
+    after = 'โรงพยาบาลทดสอบ' in g.locator('header').inner_text()
+    f = field(g, 'ชื่อโรงพยาบาล')
+    f.fill(old)
+    g.locator('main button[type=submit]').click()
+    g.locator('main .bg-green-50').wait_for()
+    assert after, 'ชื่อที่มุมขวาบนไม่เปลี่ยน'
+    return 'ชื่อเปลี่ยนทันที' if now else 'บันทึกได้ แต่ชื่อมุมขวาบนเปลี่ยนหลังโหลดหน้าใหม่'
+
+
+@test(13, A)
+def _(t):
+    links = nav_links(t.open('/users'))
+    t.shot()
+    assert 'ผู้ใช้งาน' in links and 'ตั้งค่าโรงพยาบาล' not in links, links
+    return 'เห็นเมนูตั้งค่าอื่น แต่ไม่มีตั้งค่าโรงพยาบาล'
+
+
+# ---------- ตารางเวร ----------
+@test(14, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    v = check_rules(g)
+    t.shot()
+    assert len(v) == 4 and sum('ธิดา มั่นคง' in x for x in v) == 3, v
+    return 'พบ 4 ข้อ: ' + ' / '.join(v)
+
+
+@test(15, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    btn(g, 'ส่งตรวจทาน').click()
+    btn(g, 'อนุมัติ').click()
+    msg = g.locator('main .bg-red-50').first
+    msg.wait_for()
+    t.shot()
+    assert btn(g, 'อนุมัติ').count() == 1
+    return msg.inner_text()[:300]
+
+
+@test(16, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    g.once('dialog', lambda d: d.accept('ยังมีเวรที่ผิดกฎ 4 รายการ'))
+    btn(g, 'ตีกลับไปแก้ไข').click()
+    btn(g, 'ส่งตรวจทาน').wait_for()
+    t.shot()
+    assert status(g) == 'ร่าง', status(g)
+    return 'สถานะ: ' + status(g)
+
+
+def set_shift(g, name, day, shift):
+    g.locator(f'tbody td button[aria-label^="{name} วันที่ {day} "]').click()
+    pop = g.get_by_role('dialog').or_(g.locator('[aria-label="กำหนดเวร"], [aria-label="รายละเอียดเวร"]')).first
+    pop.wait_for()
+    if g.get_by_label('แก้ไขเวรนี้').count():
+        g.get_by_label('แก้ไขเวรนี้').click()
+    ed = g.locator('[aria-label="กำหนดเวร"]')
+    ed.wait_for()
+    btn(ed, shift).click()
+    btn(ed, 'บันทึก 1 วัน').click()
+    ed.wait_for(state='detached')
+    g.wait_for_load_state('networkidle')
+
+
+@test(17, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    set_shift(g, 'ธิดา มั่นคง', 12, 'วันหยุด')
+    set_shift(g, 'ธิดา มั่นคง', 13, 'วันหยุด')
+    c = grid(g)
+    free = next(n for (n, d) in c if d == 20 and all(not c.get((n, x), '').startswith('เวร') for x in (19, 20, 21)))
+    set_shift(g, free, 20, 'เวรเช้า')
+    v = check_rules(g)
+    t.shot()
+    assert not v, v
+    return f'เอาเวรดึกวันที่ 12–13 ของธิดาออก และเพิ่ม {free} เวรเช้าวันที่ 20 แล้วไม่พบข้อขัดแย้ง'
+
+
+@test(18, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    btn(g, 'ดูประวัติการแก้ไข').click()
+    item = g.locator('main ul.space-y-2 > li')
+    item.first.wait_for()
+    t.shot(item.first)
+    txt = item.first.inner_text()
+    who = names(t)['UAT-ADMIN']
+    assert who in txt, f'ประวัติแสดงแค่เวลาและรหัสประเภท ไม่บอกว่าใครแก้ และแก้เวรของใครวันไหน เช่น "{txt}"'
+    return txt
+
+
+@test(19, A)
+def _(t):
+    g = open_schedule(t, 'ICU')
+    btn(g, 'อนุมัติ').click()
+    btn(g, 'ประกาศใช้ตารางเวร').wait_for()
+    t.shot()
+    return 'สถานะ: ' + status(g)
+
+
+@test(20, A)
+def _(t):
+    g = open_schedule(t, 'ER')
+    btn(g, 'ประกาศใช้ตารางเวร').click()
+    btn(g, 'ประกาศใช้ตารางเวร').wait_for(state='detached')
+    g.wait_for_timeout(500)
+    t.shot()
+    assert 'ประกาศ' in status(g), status(g)
+    return 'สถานะ: ' + status(g)
+
+
+def create_schedule(g, ward):
+    btn(g, '+ สร้างตารางเวรใหม่').click()
+    m = modal(g)
+    sel = field(m, 'หอผู้ป่วย')
+    sel.select_option(value=sel.locator('option').filter(has_text=ward).first.get_attribute('value'))
+    field(m, 'เดือน').select_option(label='มกราคม')
+    field(m, 'ปี พ.ศ.').select_option(label='2570')
+    m.locator('button[type=submit]').click()
+
+
+@test(21, A)
+def _(t):
+    g = t.open('/schedules')
+    create_schedule(g, 'ER')
+    msg = modal(g).locator('.bg-red-50')
+    msg.wait_for()
+    t.shot()
+    return msg.inner_text()
+
+
+@test(22, A)
+def _(t):
+    g = open_schedule(t, 'ICU')
+    head = lambda: len({d for _n, d in grid(g)})
+    btn(g, 'เดือน').click()
+    month = head()
+    btn(g, 'สัปดาห์').click()
+    g.wait_for_timeout(300)
+    week = head()
+    t.shot()
+    btn(g, 'เดือน').click()
+    g.get_by_label('เวร', exact=True).select_option(label='เวรดึก')
+    g.wait_for_timeout(300)
+    dim = g.locator('tbody .opacity-20').count()
+    t.shot()
+    assert month == 31 and week <= 7 and dim > 0, (month, week, dim)
+    return f'มุมมองเดือน {month} วัน สัปดาห์แรก {week} วัน และกรองเวรดึกแล้วเวรอื่นจางลง'
+
+
+def pdf_ok(t, path, words):
+    assert path.read_bytes()[:4] == b'%PDF'
+    try:
+        text = subprocess.run(['pdftotext', '-layout', str(path), '-'], capture_output=True, text=True).stdout
+        f = f'{t.no:02d}-{len(t.shots) + 1}'
+        subprocess.run(['pdftoppm', '-r', '80', '-png', '-singlefile', str(path), str(OUT / 'shots' / f)], check=True)
+        t.shots.append(f + '.png')
+    except FileNotFoundError:
+        return 'ไม่มีเครื่องมืออ่าน PDF ตรวจได้แค่ว่าเป็นไฟล์ PDF'
+    assert any(w in text for w in words), text[:300]
+    return 'PDF มีข้อความภาษาไทย'
+
+
+def save(t, click, name):
+    with t.page.expect_download(timeout=60000) as d:
+        click()
+    p = OUT / name
+    d.value.save_as(p)
+    return p
+
+
+@test(23, A)
+def _(t):
+    import openpyxl
+    g = open_schedule(t, MED1)
+    t.shot()
+    x = save(t, lambda: btn(g, 'ส่งออก Excel').click(), 'schedule.xlsx')
+    ws = openpyxl.load_workbook(x).active
+    thai = any(re.search('[ก-๙]', str(c.value)) for r in ws.iter_rows(max_row=8) for c in r if c.value)
+    p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'schedule.pdf')
+    r = pdf_ok(t, p, ['อายุรกรรม', 'ตารางเวร'])
+    assert thai
+    return f'Excel {ws.max_row} แถว อ่านไทยได้ / {r}'
+
+
+# ---------- คาดการณ์และ AI ----------
+@test(24, A)
+def _(t):
+    g = t.open('/schedules')
+    create_schedule(g, 'ศัลยกรรม')
+    g.wait_for_timeout(1500)
+    if '/schedules/' not in g.url:
+        g = open_schedule(t, SURG)
+    btn(g, 'ให้ AI จัดเวรให้').click()
+    w = g.get_by_text('ยังไม่ได้กำหนดจำนวนคน')
+    w.wait_for(timeout=60000)
+    btn(g, 'ไม่ใช้').wait_for(timeout=120000)
+    t.shot()
+    msg = w.inner_text()
+    btn(g, 'ไม่ใช้').click()
+    assert 'เวรดึก' in msg and 'เวรบ่าย' in msg, msg
+    return msg
+
+
+@test(25, A)
+def _(t):
+    g = t.open('/forecast')
+    btn(g, 'คาดการณ์ทุกหอ').click()
+    n = g.locator('main .bg-green-50').first
+    n.wait_for(timeout=240000)
+    g.wait_for_timeout(1000)
+    t.shot()
+    g.locator('main summary').first.click()
+    days = g.locator('details[open] tbody tr').count()
+    t.shot(g.locator('details[open] tbody tr').first)
+    assert '5 หอ' in n.inner_text() and days == 60, (n.inner_text(), days)
+    return f'{n.inner_text()} ตารางรายวัน {days} วัน'
+
+
+@test(26, A)
+def _(t):
+    g = open_schedule(t, SURG)
+    t0 = time.time()
+    btn(g, 'ให้ AI จัดเวรให้').click()
+    btn(g, 'ใช้ผลเสนอนี้').wait_for(timeout=180000)
+    sec = round(time.time() - t0)
+    warned = g.get_by_text('ยังไม่ได้กำหนดจำนวนคน').count()
+    t.shot()
+    btn(g, 'ใช้ผลเสนอนี้').click()
+    btn(g, 'ใช้ผลเสนอนี้').wait_for(state='detached')
+    g.wait_for_load_state('networkidle')
+    v = check_rules(g)
+    c = shifts_only(grid(g))
+    t.shot()
+    low = {s: min(sum(1 for (_n, d), x in c.items() if d == day and x == s) for day in range(1, 32)) for s in ('เวรเช้า', 'เวรบ่าย', 'เวรดึก')}
+    assert not warned and not v and min(low.values()) >= 1, (warned, v, low)
+    return f'ใช้เวลา {sec} วินาที ไม่มีคำเตือน ตรวจกฎผ่าน คนต่อเวรต่ำสุด ' + ' '.join(f'{k} {n}' for k, n in low.items())
+
+
+@test(27, A)
+def _(t):
+    g = t.open('/forecast')
+    btn(g, 'นำเข้าข้อมูลผู้ป่วย', exact=False).click()
+    g.get_by_label('เลือกไฟล์ข้อมูลผู้ป่วย').set_input_files(SAMPLES / 'his-census-uat.csv')
+    r = modal(g).get_by_text('ผลตรวจไฟล์')
+    r.wait_for()
+    t.shot()
+    errs = modal(g).locator('ul li').all_inner_texts()
+    rows = [re.search(r'แถว (\d+)', e)[1] for e in errs]
+    msg = r.inner_text()
+    assert 'ผิดพลาด 3 แถว' in msg and rows == ['4', '5', '6'], (msg, errs)
+    save_b = modal(g).get_by_role('button', name=re.compile('^บันทึก'))
+    assert save_b.inner_text() == 'บันทึก 2 แถว', save_b.inner_text()
+    return msg + ' แถวที่ผิด ' + ', '.join(rows)
+
+
+# ---------- หน้าของพยาบาล ----------
+@test(28, N)
+def _(t):
+    g = t.open('/my-schedule')
+    set_period(g, 'มกราคม', 2570)
+    g.locator('tbody tr').first.wait_for()
+    mine = {}
+    for a, b in g.locator('tbody tr').evaluate_all('rs => rs.map(r => [r.cells[0].innerText, r.cells[1].innerText.trim()])'):
+        mine[int(re.search(r'\d+', a)[0])] = b
+    t.shot()
+    t.open('/my-calendar')
+    set_period(g, 'มกราคม', 2570)
+    cal = {int(a): b for a, b in g.locator('main .min-h-16').evaluate_all('ds => ds.filter(d => d.querySelector("[title]")).map(d => [d.firstElementChild.innerText, d.querySelector("[title]").title.split(" ")[0]])')}
+    t.shot()
+    t.open('/department-schedule')
+    btn(g, 'เดือน').click()
+    btn(g, 'ถัดไป').click()
+    g.get_by_text(JAN).wait_for()
+    g.locator('tbody td button').first.wait_for()
+    dep = {d: s for (n, d), s in shifts_only(grid(g)).items() if n == names(t)[N]}
+    t.shot()
+    assert mine == cal == dep, f'เวรของฉัน {len(mine)} ปฏิทิน {len(cal)} หน่วยงาน {len(dep)} ต่างกันวันที่ {[d for d in range(1, 32) if len({mine.get(d), cal.get(d), dep.get(d)}) > 1]}'
+    return f'ตรงกันทั้ง 3 หน้า {len(mine)} เวร'
+
+
+@test(29, N)
+def _(t):
+    g = t.open('/dashboard')
+    bell = g.get_by_role('link', name=re.compile('การแจ้งเตือน ยังไม่อ่าน'))
+    g.wait_for_timeout(800)
+    label = bell.get_attribute('aria-label')
+    bell.click()
+    g.get_by_text('มีคนขอแลกเวรกับคุณ').wait_for()
+    t.shot()
+    assert 'ยังไม่อ่าน 1 ' in label, label
+    return label + ': มีคนขอแลกเวรกับคุณ'
+
+
+# ---------- แลกเวร ----------
+def swap_card(g, a, b):
+    return g.locator('main div.rounded-\\[10px\\]').filter(has_text=a).filter(has_text=b).first
+
+
+@test(30, N)
+def _(t):
+    nm = names(t)
+    g = t.open('/shift-swaps')
+    btn(g, 'ตอบรับ').click()
+    btn(g, 'ตอบรับ').wait_for(state='detached')
+    g.wait_for_timeout(600)
+    card = swap_card(g, nm['MED1-08'], nm[N])
+    t.shot(card)
+    assert 'รอ Admin อนุมัติ' in card.inner_text(), card.inner_text()
+    return card.inner_text().replace('\n', ' · ')
+
+
+@test(31, H)
+def _(t):
+    nm = names(t)
+    g = open_schedule(t, MED1)
+    before = shifts_only(grid(g))
+    t.open('/shift-swaps')
+    card = swap_card(g, nm[N], nm['MED1-09'])
+    t.shot(card)
+    btn(card, 'อนุมัติ').click()
+    card.wait_for(state='detached')
+    open_schedule(t, MED1)
+    after = shifts_only(grid(g))
+    t.shot()
+    diff = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    who = {n for n, _d in diff}
+    state['med1'] = after
+    assert diff and who == {nm[N], nm['MED1-09']}, diff
+    t.login(N)
+    g = t.open('/shift-swaps')
+    card = swap_card(g, nm[N], nm['MED1-09'])
+    t.shot(card)
+    assert 'แลกเวรสำเร็จ' in card.inner_text(), card.inner_text()
+    return 'พยาบาลเห็นสถานะ แลกเวรสำเร็จ เวรที่เปลี่ยน: ' + ', '.join(f'{n} วันที่ {d}: {before.get((n, d), "ว่าง")}→{after.get((n, d), "ว่าง")}' for n, d in sorted(diff, key=lambda x: (x[1], x[0])))
+
+
+@test(32, H)
+def _(t):
+    nm = names(t)
+    g = t.open('/shift-swaps')
+    card = swap_card(g, nm['MED1-08'], nm[N])
+    btn(card, 'ปฏิเสธ').click()
+    m = modal(g)
+    m.locator('input, textarea').first.fill('ทดสอบปฏิเสธ')
+    btn(m, 'ยืนยันปฏิเสธ').click()
+    card.wait_for(state='detached')
+    open_schedule(t, MED1)
+    assert shifts_only(grid(g)) == state['med1']
+    t.login(N)
+    g = t.open('/shift-swaps')
+    card = swap_card(g, nm['MED1-08'], nm[N])
+    t.shot(card)
+    assert 'ถูกปฏิเสธ' in card.inner_text() and 'ทดสอบปฏิเสธ' in card.inner_text(), card.inner_text()
+    return 'สถานะถูกปฏิเสธ พร้อมเหตุผล เวรในตารางไม่เปลี่ยน'
+
+
+# ---------- คำขอลา ----------
+def ask_leave(g, start, end):
+    btn(g, 'ยื่นคำขอลาใหม่').click()
+    m = modal(g)
+    opt = field(m, 'ประเภทการลา')
+    opt.select_option(value='VACATION')
+    field(m, 'วันที่เริ่มลา').fill(start)
+    field(m, 'วันที่สิ้นสุด').fill(end)
+    field(m, 'เหตุผล').fill('ทดสอบอัตโนมัติ')
+    m.locator('button[type=submit]').click()
+    return m
+
+
+@test(33, 'UAT-LEAVE')
+def _(t):
+    g = t.open('/leaves')
+    msg = ask_leave(g, '2027-01-25', '2027-01-27').locator('.bg-red-50')
+    msg.wait_for()
+    t.shot()
+    assert 'เหลือ 1 วัน' in msg.inner_text()
+    return msg.inner_text()
+
+
+@test(34, 'UAT-LEAVE')
+def _(t):
+    g = t.open('/leaves')
+    ask_leave(g, '2027-01-25', '2027-01-25')
+    g.get_by_text('คำขอลาของฉัน (1)').wait_for()
+    t.shot()
+    assert 'รอ' in g.locator('main').inner_text()
+    return 'ยื่นได้ ขึ้นในคำขอลาของฉัน สถานะรอการอนุมัติ'
+
+
+@test(35, N)
+def _(t):
+    g = t.open('/leaves')
+    msg = ask_leave(g, '2027-01-28', '2027-01-26').locator('.bg-red-50')
+    msg.wait_for()
+    t.shot()
+    return msg.inner_text()
+
+
+def leave_card(g, name, day):
+    return g.locator('main div.rounded-\\[10px\\]').filter(has_text=name).filter(has_text=f'2027-01-{day}').first
+
+
+def wait_replacement(t, card):
+    btn(card, 'ใช้ผลนี้').wait_for(timeout=120000)
+    return re.findall(r'(\S+ \S+) (เวร\S+): (.+?) ขึ้นแทน', card.inner_text())
+
+
+@test(36, H)
+def _(t):
+    nm = names(t)
+    g = t.open('/leaves')
+    card = leave_card(g, nm['MED1-04'], 19)
+    btn(card, 'อนุมัติ').click()
+    state['added'] = wait_replacement(t, card)
+    t.shot(card)
+    assert len(state['added']) == 1, card.inner_text()
+    return 'ได้คนแทน: ' + ' '.join(state['added'][0])
+
+
+def apply_and_compare(t, code, day):
+    nm = names(t)
+    g = open_schedule(t, MED1)
+    before = shifts_only(grid(g))
+    t.open('/leaves')
+    card = leave_card(g, nm[code], day)
+    added = wait_replacement(t, card)
+    btn(card, 'ใช้ผลนี้').click()
+    g.get_by_text('ผู้ลายังมีเวรค้าง').wait_for(state='detached')
+    open_schedule(t, MED1)
+    after = shifts_only(grid(g))
+    diff = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    assert diff == {(nm[code], day), (added[0][2], day)}, diff
+    return g, added
+
+
+@test(37, H)
+def _(t):
+    g, added = apply_and_compare(t, 'MED1-04', 19)
+    g.locator(f'tbody td button[aria-label^="{added[0][2]} วันที่ 19 "]').scroll_into_view_if_needed()
+    t.shot()
+    return f'วันที่ 19 เปลี่ยนแค่ 2 ช่อง: ผู้ลาออก {added[0][2]} เข้าแทน คนอื่นเหมือนเดิม'
+
+
+@test(38, H)
+def _(t):
+    nm = names(t)
+    g = t.open('/leaves')
+    card = leave_card(g, nm['MED1-03'], 15)
+    btn(card, 'อนุมัติ').click()
+    btn(card, 'หาคนแทน').click()
+    added = wait_replacement(t, card)
+    t.shot(card)
+    assert len(added) == 1, added
+    apply_and_compare(t, 'MED1-03', 15)
+    v = check_rules(g)
+    t.shot()
+    assert not v, v
+    return 'ได้คนแทน: ' + ' '.join(added[0]) + ' และตรวจกฎผ่าน'
+
+
+@test(39, 'MED1-03')
+def _(t):
+    g = t.open('/leaves')
+    card = leave_card(g, names(t)['MED1-03'], 15)
+    t.shot(card)
+    assert 'อนุมัติแล้ว' in card.inner_text(), card.inner_text()
+    return card.inner_text().replace('\n', ' · ')
+
+
+@test(40)
+def _(t):
+    name = state['added'][0][2]
+    code = next(c for c, n in names(t).items() if n == name)
+    if code == 'UAT-NEW':
+        g = t.fresh()
+        t.submit_login(code)
+        g.wait_for_url('**/change-password*')
+        field(g, 'รหัสผ่านปัจจุบัน').fill(args.password)
+        field(g, 'รหัสผ่านใหม่').fill(args.password + '5')
+        field(g, 'ยืนยันรหัสผ่านใหม่').fill(args.password + '5')
+        g.click('button[type=submit]')
+        g.wait_for_url(re.compile('dashboard|login'))
+        if 'login' in g.url:
+            t.submit_login(code, args.password + '5')
+            g.wait_for_url('**/dashboard')
+    else:
+        g = t.login(code)
+    t.open('/notifications')
+    item = g.locator('main ul li').filter(has_text='คุณได้รับเวรเพิ่ม').first
+    item.wait_for()
+    t.shot(item)
+    return f'{code}: ' + item.inner_text().replace('\n', ' · ')
+
+
+# ---------- เวลาลงงาน ----------
+def attendance_file(t):
+    g = t.open('/attendance')
+    g.get_by_label('เลือกไฟล์ลงเวลา').set_input_files(SAMPLES / 'attendance-uat.csv')
+    r = g.get_by_text('ผลตรวจไฟล์')
+    r.wait_for()
+    g.wait_for_timeout(300)
+    return g, r.inner_text()
+
+
+@test(41, A)
+def _(t):
+    g, msg = attendance_file(t)
+    t.shot()
+    rows = [x.strip() for x in g.locator('.max-h-56 tbody tr td:first-child').all_inner_texts()]
+    assert 'ใหม่ 5 ' in msg and 'มีอยู่แล้ว 1 ' in msg and 'ผิดพลาด 3 แถว' in msg and 'เวลาไม่ครบ 2 ' in msg and rows == ['8', '9', '10'], (msg, rows)
+    return msg + ' แถวที่ผิด ' + ', '.join(rows)
+
+
+@test(42, A)
+def _(t):
+    g, _m = attendance_file(t)
+    g.get_by_role('button', name=re.compile(r'^บันทึก \d+ รายการ')).click()
+    g.get_by_text('บันทึกแล้ว:').wait_for()
+    t.shot()
+    g, msg = attendance_file(t)
+    t.shot()
+    assert 'ใหม่ 0 ' in msg and 'มีอยู่แล้ว 6 ' in msg and 'ผิดพลาด 3 แถว' in msg, msg
+    return 'นำเข้าซ้ำ: ' + msg
+
+
+@test(43, A)
+def _(t):
+    g = t.open('/attendance')
+    set_period(g, 'ธันวาคม', 2569)
+    rows = g.locator('tbody tr').filter(has_text='UAT-TIME')
+    rows.first.wait_for()
+    n = rows.count()
+    t.shot(rows.first)
+    btn(rows.first, 'แก้เวลา').click()
+    m = modal(g)
+    ci, co = field(m, 'เข้างาน'), field(m, 'ออกงาน')
+    a, b = ci.input_value(), co.input_value()
+    day = (a or b)[:10]
+    if not a:
+        ci.fill(f'{day}T08:00')
+    if not b or b == a:
+        co.fill(f'{day}T16:00')
+    field(m, 'เหตุผล').fill('ลืมลงเวลา ยืนยันกับหัวหน้าแล้ว')
+    btn(m, 'บันทึก').click()
+    expect(rows).to_have_count(n - 1)
+    t.shot()
+    return f'รายการของ UAT-TIME ที่ต้องแก้ เหลือ {n - 1} จาก {n}'
+
+
+# ---------- OT ----------
+def ot(t):
+    g = t.open('/overtime')
+    set_period(g, 'พฤศจิกายน', 2569)
+    return g
+
+
+@test(44, A)
+def _(t):
+    g = ot(t)
+    g.get_by_role('button', name=re.compile('^คำนวณ')).click()
+    msg = g.locator('main .bg-green-50').first
+    msg.wait_for(timeout=60000)
+    t.shot()
+    assert '89 คน' in msg.inner_text() and '27 คน' in msg.inner_text(), msg.inner_text()
+    return msg.inner_text()
+
+
+@test(45, A)
+def _(t):
+    g = ot(t)
+    line = g.get_by_text('อนุมัติแล้ว 0 จาก 89 คน')
+    line.wait_for()
+    t.shot()
+    assert btn(g, 'ปิดรอบ').count() == 0
+    return 'ปิดรอบไม่ได้ตามที่ควร แต่ต่างจากขั้นตอนที่เขียน: ระบบซ่อนปุ่มปิดรอบไว้จนกว่าจะอนุมัติครบ โดยแสดงว่าอนุมัติแล้ว 0 จาก 89 คน'
+
+
+def approve_record(g, row, shot=None):
+    btn(row, 'ตรวจ').click()
+    d = g.locator('[aria-label="ตรวจ OT รายบุคคล"]')
+    d.locator('table').first.wait_for()
+    solved = 0
+    while btn(d, 'ตัดสิน').count():
+        btn(d, 'ตัดสิน').first.click()
+        f = d.locator('form').first
+        if not field(f, 'ให้ OT').input_value():
+            field(f, 'ให้ OT').fill('0')
+        field(f, 'เหตุผล').fill('ทดสอบ: ตรวจกับหัวหน้าเวรแล้ว')
+        if shot and not solved:
+            shot()
+        left = btn(d, 'ตัดสิน').count()
+        btn(f, 'บันทึกผลตัดสิน').click()
+        expect(btn(d, 'ตัดสิน')).to_have_count(left - 1)
+        solved += 1
+    ok = btn(d, 'อนุมัติ')
+    if ok.count():
+        expect(ok).to_be_enabled()
+        ok.click()
+        ok.wait_for(state='detached')
+    if d.count():
+        g.keyboard.press('Escape')
+        if d.count():
+            d.get_by_role('button', name=re.compile('ปิด|✕')).first.click()
+    d.wait_for(state='detached')
+    return solved
+
+
+@test(46, A)
+def _(t):
+    g = ot(t)
+    row = g.locator('tbody tr').filter(has_text='ต้องตัดสิน').first
+    code = re.search(r'[A-Z0-9]+-[A-Z0-9]+', row.inner_text())[0]
+    row = g.locator('tbody tr').filter(has_text=code)
+    n = approve_record(g, row, t.shot)
+    expect(row).to_contain_text('อนุมัติแล้ว')
+    t.shot(row)
+    return f'{code}: ตัดสิน {n} รายการ แล้วอนุมัติได้'
+
+
+@test(47, N)
+def _(t):
+    g = t.open('/my-overtime')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_text('ค่า OT (บาท)').wait_for()
+    stat = g.locator('main div.gap-x-8').first.inner_text().replace('\n', ' ')
+    t.shot()
+    g.locator('main textarea').fill('ทดสอบ: อยู่ช่วยรับผู้ป่วยใหม่หลังเลิกเวร')
+    btn(g, 'ส่งคำชี้แจง').click()
+    ok = g.get_by_text('ส่งคำชี้แจงแล้ว')
+    ok.wait_for()
+    t.shot(ok)
+    return stat + ' ส่งคำชี้แจงได้'
+
+
+def adjustment(t, pay_month, orig_month):
+    g = t.open('/overtime')
+    set_period(g, pay_month, 2569)
+    btn(g, 'เพิ่มรายการปรับปรุง').click()
+    m = modal(g)
+    sel = field(m, 'บุคลากร')
+    sel.select_option(value=sel.locator('option').filter(has_text='MED1-05').first.get_attribute('value'))
+    m.get_by_label('เดือน', exact=True).select_option(label=orig_month)
+    field(m, 'ชั่วโมง').fill('1')
+    field(m, 'บาท').fill('100')
+    field(m, 'เหตุผล').fill('ทดสอบปรับปรุงยอด')
+    btn(m, 'บันทึก').click()
+    g.wait_for_timeout(1200)
+    return g, m
+
+
+@test(48, A)
+def _(t):
+    g, m = adjustment(t, 'พฤศจิกายน', 'ตุลาคม')
+    if m.count() and m.locator('.bg-red-50').count():
+        why = m.locator('.bg-red-50').inner_text()
+        t.shot()
+        # ต้องมีรอบเดิมที่ปิดแล้วก่อน จึงปิดรอบพฤศจิกายนในข้อ 49 แล้วลงรายการในรอบธันวาคม
+        state['adjust_later'] = why
+        raise LookupError(why)
+    box = g.get_by_text('รายการปรับปรุงที่จ่ายในรอบนี้')
+    box.wait_for()
+    t.shot(box)
+    return g.locator('main li').filter(has_text='ทดสอบปรับปรุงยอด').inner_text()
+
+
+@test(49, A)
+def _(t):
+    import openpyxl
+    g = ot(t)
+    g.locator('tbody tr').first.wait_for()
+    while True:
+        todo = g.locator('tbody tr').filter(has_not_text='อนุมัติแล้ว')
+        n = todo.count()
+        if n == 0:
+            break
+        code = re.search(r'[A-Z0-9]+-[A-Z0-9]+', todo.first.inner_text())[0]
+        row = g.locator('tbody tr').filter(has_text=code)
+        approve_record(g, row)
+        expect(row).to_contain_text('อนุมัติแล้ว')
+    btn(g, 'ปิดรอบ').click()
+    btn(modal(g), 'ยืนยันปิดรอบ').click()
+    btn(g, 'ส่งออก Excel').wait_for()
+    t.shot()
+    x = save(t, lambda: btn(g, 'ส่งออก Excel').click(), 'payroll.xlsx')
+    c = save(t, lambda: btn(g, 'ส่งออก CSV').click(), 'payroll.csv')
+    ws = openpyxl.load_workbook(x).active
+    rows = list(csv.reader(c.read_text('utf-8-sig').splitlines()))
+    btn(g.locator('tbody tr').first, 'ดู').click()
+    d = g.locator('[aria-label="ตรวจ OT รายบุคคล"]')
+    d.locator('table').first.wait_for()
+    t.shot()
+    assert not btn(d, 'แก้ OT').count() and not btn(d, 'อนุมัติ').count()
+    assert ws.max_row > 80 and len(rows) > 80, (ws.max_row, len(rows))
+    return f'อนุมัติผ่านหน้าจอครบ 89 คน ปิดรอบแล้วไม่มีปุ่มแก้ไข Excel {ws.max_row} แถว CSV {len(rows)} แถว'
+
+
+def adjust_after_close(t):
+    g, m = adjustment(t, 'ธันวาคม', 'พฤศจิกายน')
+    err = m.locator('.bg-red-50').inner_text() if m.count() and m.locator('.bg-red-50').count() else None
+    assert not err, err
+    if not g.get_by_text('รายการปรับปรุงที่จ่ายในรอบนี้').count():
+        g.wait_for_timeout(1500)
+    box = g.locator('main li').filter(has_text='ทดสอบปรับปรุงยอด')
+    box.wait_for()
+    t.shot(box)
+    return f"ลงได้เมื่อรอบเดิมปิดแล้วเท่านั้น (ลองก่อนปิด ระบบตอบว่า \"{state['adjust_later']}\") จึงทดสอบหลังข้อ 49 ในรอบธันวาคม: {box.inner_text()}"
+
+
+@test(50, A)
+def _(t):
+    g = t.open('/reports/overtime-claim')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_label('หน่วยงาน').select_option(label=MED1)
+    g.wait_for_load_state('networkidle')
+    b = g.locator('main').get_by_text('ดาวน์โหลด PDF')
+    b.wait_for()
+    g.wait_for_timeout(1500)
+    t.shot()
+    return pdf_ok(t, save(t, lambda: b.click(), 'ot-claim.pdf'), ['อายุรกรรม', 'ล่วงเวลา'])
+
+
+# ---------- ความเหนื่อยล้า ----------
+def fatigue(t):
+    g = t.open('/fatigue')
+    set_period(g, 'ธันวาคม', 2569)
+    return g
+
+
+@test(51, A)
+def _(t):
+    g = fatigue(t)
+    btn(g, 'คำนวณความเหนื่อยล้า').click()
+    msg = g.locator('main .bg-green-50').first
+    msg.wait_for(timeout=60000)
+    t.shot()
+    body = g.locator('main').inner_text()
+    assert '90 คน' in msg.inner_text() and 'เกินเกณฑ์ 7 คน' in msg.inner_text(), msg.inner_text()
+    assert names(t)[N] not in body
+    return msg.inner_text() + ' ไม่แสดงชื่อรายบุคคล'
+
+
+@test(52, H)
+def _(t):
+    g = fatigue(t)
+    nm = names(t)
+    g.get_by_text('ทั้งทีม').wait_for()
+    t.shot()
+    body = g.locator('main').inner_text()
+    others = [n for c, n in nm.items() if c.startswith(('MED2-', 'ICU-', 'SURG-', 'ER-')) and n in body]
+    team = g.locator('main li.grid').filter(has_text=nm[N]).inner_text().split()
+    card = re.search(r'เสี่ยงที่สุดวันที่ .*?\)', body)
+    t.shot(g.get_by_text('ทั้งทีม'))
+    assert team[-1] == '73' and not others, (others, team)
+    return f'{nm[N]} คะแนนสูงสุดของเดือน 73 และไม่เห็นคนของหออื่น หมายเหตุ: การ์ดเตือนเขียนว่า "{card[0]}" เพราะยึดวันที่ระดับความเสี่ยงสูงกว่า ผู้ใช้อาจสงสัยว่าทำไมสองตัวเลขไม่ตรงกัน'
+
+
+@test(54, N)
+def _(t):
+    g = t.open('/my-fatigue')
+    set_period(g, 'ธันวาคม', 2569)
+    g.locator('main textarea').fill('ทดสอบ: วันที่ 10 ไม่ได้ขึ้นเวรจริง')
+    t.shot()
+    btn(g, 'ส่งคำขอทบทวน').click()
+    g.get_by_text('รอหัวหน้าตอบ').wait_for()
+    t.login(H)
+    g = fatigue(t)
+    req = g.get_by_text('ขอทบทวน:').first
+    req.wait_for()
+    t.shot(req)
+    return 'หัวหน้าเห็น: ' + req.inner_text()
+
+
+@test(53, H)
+def _(t):
+    g = fatigue(t)
+    nm = names(t)
+    card = g.locator('main div.rounded-\\[10px\\]').filter(has_text='MED1-02').filter(has=btn(g, 'ปรับแล้ว')).first
+    btn(card, 'ปรับแล้ว').click()
+    field(modal(g), 'ปรับหรือดูแลอย่างไร').fill('ลดเวรดึก 1 เวรและให้พัก 2 วัน')
+    btn(modal(g), 'บันทึก').click()
+    done = g.get_by_text('ลดเวรดึก 1 เวรและให้พัก 2 วัน')
+    done.wait_for()
+    t.shot(done)
+    return f'{nm[N]}: ' + done.inner_text()
+
+
+# ---------- รายงาน โปรไฟล์ มือถือ ----------
+@test(55, A)
+def _(t):
+    g = t.open('/executive')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.locator('main tbody tr').first.wait_for()
+    t.shot()
+    body = g.locator('main').inner_text()
+    miss = [w for w in ['ผู้ป่วยต่อพยาบาล', 'ค่า OT', 'ขาดงาน', 'ลาออก'] if w not in body]
+    assert not miss, miss
+    return 'มีครบ 4 ตัวชี้วัด แยกตามหอ ' + str(g.locator('main tbody tr').count()) + ' หอ'
+
+
+@test(56, A)
+def _(t):
+    g = t.open('/reports/performance')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_label('หน่วยงาน').select_option(label=MED1)
+    g.wait_for_load_state('networkidle')
+    g.wait_for_timeout(2000)
+    t.shot()
+    empty = g.get_by_text('ยังไม่มีตารางเวรของเดือนนี้').count() or g.locator('main .bg-red-50').count()
+    t.open('/reports')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.locator('main tbody tr').first.wait_for()
+    t.shot()
+    assert not empty
+    return f"รายงานขึ้นเวรมีเอกสาร และตารางกำลังคนมี {g.locator('main tbody tr').count()} แถว"
+
+
+@test(57, N)
+def _(t):
+    g = t.open('/dashboard')
+    g.locator('header button').last.click()
+    g.wait_for_timeout(300)
+    link = g.locator('header a[href="/profile"]').last
+    link.click()
+    g.wait_for_url('**/profile')
+    g.get_by_text('รหัส MED1-02').wait_for()
+    t.shot()
+    body = g.locator('main').inner_text()
+    assert all(w in body for w in ['หน่วยงาน', MED1, 'ระดับ', 'โทรศัพท์', 'อีเมล']), body
+    return 'เห็นหน่วยงาน ระดับ โทรศัพท์ อีเมลครบ'
+
+
+@test(58)
+def _(t):
+    g = t.fresh(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
+    t.submit_login(N)
+    g.wait_for_url('**/dashboard')
+    wide = {}
+    over = lambda: g.evaluate('document.documentElement.scrollWidth - innerWidth')
+    t.open('/my-schedule')
+    set_period(g, 'มกราคม', 2570)
+    wide['เวรของฉัน'] = over()
+    t.shot()
+    t.open('/leaves')
+    btn(g, 'ยื่นคำขอลาใหม่').click()
+    field(modal(g), 'เหตุผล').fill('ทดสอบบนมือถือ')
+    wide['ฟอร์มยื่นลา'] = over()
+    t.shot()
+    assert max(wide.values()) <= 0, wide
+    return 'ทั้ง 2 หน้าไม่ล้นจอกว้าง 390 พิกเซล'
+
+
+def main():
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])
+        sessions, retry48 = {}, False
+        for no in TESTS:
+            fn, user = TESTS[no]
+            t = Run(no, b, sessions)
+            t0 = time.time()
+            try:
+                if user:
+                    t.login(user)
+                ok, note = True, fn(t)
+            except LookupError as e:
+                if no != 48:
+                    raise
+                retry48, ok, note = t, False, str(e)
+            except Exception as e:  # noqa: BLE001 บันทึกข้อที่ไม่ผ่านแล้วทดสอบข้อต่อไป
+                ok, note = False, (str(e).split('Call log')[0].strip()[:600] or repr(e))
+                (OUT / f'error-{no:02d}.txt').write_text(traceback.format_exc())
+                try:
+                    if t.page and not t.shots:
+                        t.shot()
+                except Exception:  # noqa: BLE001
+                    pass
+                if user:  # เริ่มหน้าใหม่ ไม่ให้หน้าต่างที่ค้างกระทบข้อถัดไป
+                    sessions.pop(user, None)
+            results.append({'no': no, 'ok': ok, 'note': note, 'shots': t.shots, 'seconds': round(time.time() - t0, 1)})
+            print(no, 'PASS' if ok else 'FAIL', note, flush=True)
+            if no == 49 and retry48:
+                r = next(x for x in results if x['no'] == 48)
+                try:
+                    retry48.login(A)
+                    r['note'], r['ok'] = adjust_after_close(retry48), True
+                except Exception as e:  # noqa: BLE001
+                    r['note'] += ' / หลังปิดรอบ: ' + str(e)[:300]
+                r['shots'] = retry48.shots
+                print(48, 'RETRY', r['ok'], r['note'], flush=True)
+        version = b.version
+        b.close()
+    results.sort(key=lambda r: r['no'])
+    (OUT / 'results.json').write_text(json.dumps({'base': args.base, 'browser': version, 'finished': time.strftime('%Y-%m-%d %H:%M'), 'results': results}, ensure_ascii=False, indent=1))
+    bad = [r['no'] for r in results if not r['ok']]
+    print(f'ผ่าน {len(results) - len(bad)} ไม่ผ่าน {len(bad)} {bad}')
+    sys.exit(1 if bad else 0)
+
+
+main()
