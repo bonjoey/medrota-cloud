@@ -238,6 +238,12 @@ export class OvertimeService {
     return counts;
   }
 
+  /** ติ๊ก OT หลังประกาศ: ถ้าเดือนนั้นคำนวณไว้แล้ว คำนวณใหม่ทันทีให้รายงานตรงกับที่ติ๊ก */
+  async recalculateIfOpen(p: Period, actor: CurrentUserPayload) {
+    const period = await this.prisma.overtimePeriod.findUnique({ where: { hospitalId_year_month: { hospitalId: actor.hospitalId, ...p } } });
+    if (period?.status === 'OPEN' && period.lastCalculatedAt) await this.calculate(p, actor);
+  }
+
   private totals(lines: Array<{ kind: string; plannedMinutes: number; actualMinutes: number; otMinutes: number; otAmount: number | Prisma.Decimal }>) {
     const sum = (pick: (l: (typeof lines)[number]) => number) => lines.reduce((total, l) => total + pick(l), 0);
     // เวรที่ค้างในวันลาไม่ใช่วันปฏิบัติงาน จึงไม่นับเป็นชั่วโมงตามแผน

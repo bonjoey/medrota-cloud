@@ -386,7 +386,7 @@ function RecordPanel({ id, selfId, onClose, onChanged }: { id: string; selfId: s
 }
 
 const EMPTY_POLICY = {
-  method: 'AFTER_SHIFT' as OvertimePolicy['method'],
+  method: 'TICKED_SHIFT' as OvertimePolicy['method'],
   monthlyStandardHours: '',
   hourlyRateRn: '',
   hourlyRatePn: '',
@@ -475,6 +475,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         <form onSubmit={save} className="space-y-4">
           <Field label="วิธีนับ OT">
             <select className={inputClass} value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as OvertimePolicy['method'] })}>
+              <option value="TICKED_SHIFT">เฉพาะเวรที่ติ๊ก OT ในตารางเวร (จ่ายเต็มเวร)</option>
               <option value="AFTER_SHIFT">เวลาที่ทำเกินเวลาเลิกเวร</option>
               <option value="MONTHLY_THRESHOLD">ชั่วโมงทั้งเดือนส่วนที่เกินมาตรฐาน</option>
             </select>
@@ -485,7 +486,11 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
             {numberField('hourlyRatePn', 'PN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRateNa', 'NA (บาท/ชม.)', '0.01', '0.01')}
           </div>
-          <p className="text-sm text-gray-500">ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร ถ้าจ่ายเป็นเวร ให้ใส่อัตราต่อเวรหาร 8</p>
+          <p className="text-sm text-gray-500">
+            {form.method === 'TICKED_SHIFT'
+              ? 'ค่า OT = จำนวนเวรที่ติ๊ก × 8 ชม. × อัตรานี้ เท่ากันทุกประเภทเวร (เช่น 850 บาทต่อเวร ให้ใส่ 106.25) อยู่ต่อหลังเลิกเวรไม่นับ'
+              : 'ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร'}
+          </p>
           {numberField('withholdingTaxPercent', 'ภาษีหัก ณ ที่จ่าย (%)', '0.01')}
           <div className="grid grid-cols-3 items-end gap-3">
             {numberField('graceMinutes', 'ผ่อนผันสาย (นาที)')}

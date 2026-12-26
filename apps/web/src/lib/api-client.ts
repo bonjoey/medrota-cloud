@@ -742,7 +742,7 @@ export const attendanceApi = {
   exclude: (id: string, reason: string) => post<AttendanceRecord>(`/attendance/records/${id}/exclude`, { reason }),
 };
 
-export type OvertimeMethod = 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
+export type OvertimeMethod = 'TICKED_SHIFT' | 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
 export type OvertimeStatus = 'PENDING_REVIEW' | 'DISPUTED' | 'APPROVED' | 'LOCKED';
 export type OvertimeLineKind = 'WORKED' | 'ABSENT' | 'LEAVE' | 'UNPLANNED' | 'DATA_ISSUE';
 

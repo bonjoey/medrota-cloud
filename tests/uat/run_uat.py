@@ -1017,6 +1017,61 @@ def _(t):
     return g.locator('main li').filter(has_text='ทดสอบปรับปรุงยอด').inner_text()
 
 
+def claim_rows(t, g=None):
+    """รายงาน OT เดือน พ.ย. ของอายุรกรรม 1: {ชื่อ: (จำนวนตัวอักษร, รวมเวร, อัตรา, รวมเงิน)}"""
+    g = t.open('/reports/overtime-claim')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_label('หน่วยงาน').select_option(label=MED1)
+    b = g.locator('main').get_by_text('ดาวน์โหลด PDF')
+    b.wait_for()
+    g.wait_for_timeout(1500)
+    p = save(t, lambda: b.click(), 'ot-check.pdf')
+    text = subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r'\s*(\d+)\s+(.+?)\s{2,}(?:RN|PN|NA)\s+(\d+)(.*?)(\d+)\s+[\d,.]+\s+[\d,.]+\s+([\d,]+\.\d\d)', line)
+        if m:
+            out[int(m[1])] = (len(re.findall(r'[ชบด]', m[4])), int(m[5]), int(m[3]), float(m[6].replace(',', '')))
+    return out
+
+
+def red_cells(t):
+    g = t.open('/schedules')
+    g.locator('tr', has_text='พฤศจิกายน').filter(has_text=MED1).first.get_by_text('เปิดตาราง').click()
+    btn(g, 'เดือน').click()
+    g.locator('tbody td button').first.wait_for()
+    spans = 'els => els.flatMap(b => [...b.querySelectorAll(":scope > span")].filter(s => getComputedStyle(s).color === "%s").map(() => b.getAttribute("aria-label")))' % OT_RED
+    return g, g.locator('tbody td button').evaluate_all(spans)
+
+
+@test(68, A)
+def _(t):
+    """ต้องทำก่อนปิดรอบ: รายงาน OT ต้องเท่ากับเวรที่ติ๊กในตารางทุกคน และติ๊กเพิ่มแล้วรายงานเพิ่มทันที"""
+    rows = claim_rows(t)
+    g, red = red_cells(t)
+    t.shot()
+    people = {}
+    for label in red:
+        people[label.split(' วันที่ ')[0]] = people.get(label.split(' วันที่ ')[0], 0) + 1
+    assert rows and sorted(people.values()) == sorted(r[1] for r in rows.values()), (people, rows)
+    assert all(marks == total and total * rate == money for marks, total, rate, money in rows.values()), rows
+    before = sum(r[1] for r in rows.values())
+    cell_ = g.locator('tbody td button[aria-label*="เวรบ่าย"]:not([aria-label*="OT"])').first
+    cell_.click()
+    box = g.locator('[aria-label="รายละเอียดเวร"]').get_by_label(re.compile('^นับ.*เป็น OT$')).first
+    for expected in (before + 1, before):
+        with g.expect_response(lambda r: r.url.endswith('/overtime')) as res:
+            box.click()
+        assert res.value.ok, res.value.text()
+        t.shot()
+        now = sum(r[1] for r in claim_rows(t).values())
+        assert now == expected, (now, expected)
+        if expected > before:
+            g, _x = red_cells(t)
+            cell_.click()
+    return f'{len(people)} คน {before} เวร ตรงกันทุกคน จำนวนเวร × อัตรา = เงินทุกบรรทัด ติ๊กเพิ่ม 1 เวรได้ {before + 1} เอาออกกลับเป็น {before} โดยไม่ต้องกดคำนวณใหม่'
+
+
 @test(49, A)
 def _(t):
     import openpyxl
@@ -1368,6 +1423,9 @@ def _(t):
     q = save(t, lambda: b.click(), 'ot-report.pdf')
     pdf_ok(t, q, ['นอกเวลาราชการ', 'อายุรกรรม'])
     claim = text(q)
+    marks = sum(len(re.findall(r'(?<!\S)[ชบด]+(?!\S)', x)) for x in claim.splitlines() if re.search(r'\d,?\d*\.\d\d', x))
+    total = re.findall(r'(\d+) +[\d,]+\.\d\d +[\d,]+\.\d\d +[\d,]+\.\d\d', claim)[-1]
+    assert marks > 0 and total == str(marks), (marks, total)
     assert '*' not in claim and 'OT' not in claim and 'หัก ณ' in claim and 'ช' in claim, claim[-900:]
     return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT แสดง ช บ ด จำนวนเวร และภาษีหัก ณ ที่จ่าย'
 

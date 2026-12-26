@@ -9,7 +9,8 @@
  */
 import { randomBytes, scryptSync } from 'crypto';
 import { LeaveStatus, LeaveType, Prisma, PrismaClient, ScheduleStatus, SwapStatus } from '@prisma/client';
-import { dateFromKey, zonedDateKey } from '../src/common/utils/zoned-time.util';
+import { dateFromKey, dateKeyOf, zonedDateKey } from '../src/common/utils/zoned-time.util';
+import { shiftWindow } from '../src/overtime/overtime.calculator';
 import { generateRoster, keyOf, Person, ShiftCode, WARDS } from './demo-data';
 import { staffNeed } from './staff-need';
 
@@ -190,6 +191,7 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
       data: { scheduleId: med1ScheduleId, userId: overtimeNurse.id, shiftTypeId: shiftId.get('AFTERNOON')!, date: dateFromKey(long.date), isOvertime: true, isManualOverride: true },
     });
   }
+  await tickPastOvertime(tx, hospitalId, month, year, overtimeNurse.id);
   const lastMonth = new Date(Date.UTC(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 2, 1));
   const worked = await tx.scheduleAssignment.findFirstOrThrow({
     where: { userId: overtimeNurse.id, shiftType: { code: 'AFTERNOON' }, schedule: { year: lastMonth.getUTCFullYear(), month: lastMonth.getUTCMonth() + 1 } },
@@ -272,6 +274,29 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
   });
 
   return { month, year, vacationDay, emergencyDay, incoming: incoming.requester.employeeCode };
+}
+
+/** เดือนที่ผ่านมา: ติ๊ก OT ทุกเวรที่ 6 ของแต่ละคน เฉพาะเวรที่มีเวลาเข้าออกครบ ให้รายงาน OT ตรงกับตารางทุกช่อง */
+async function tickPastOvertime(tx: Prisma.TransactionClient, hospitalId: string, month: number, year: number, except: string) {
+  const people = await tx.user.findMany({
+    where: { hospitalId, scheduleAssignments: { some: {} } },
+    select: {
+      id: true,
+      scheduleAssignments: { where: { schedule: { status: 'PUBLISHED', NOT: { month, year } } }, include: { shiftType: true }, orderBy: { date: 'asc' } },
+      timeAttendanceRecords: { where: { excludedFromCalc: false, clockIn: { not: null }, clockOut: { not: null } } },
+    },
+  });
+  const HOUR = 3_600_000;
+  const ids: string[] = [];
+  for (const p of people) {
+    if (p.id === except) continue;
+    const worked = p.scheduleAssignments.filter((a) => {
+      const { start, end } = shiftWindow({ ...a.shiftType, wardId: null, date: dateKeyOf(a.date), shiftCode: '', shiftName: '', multiplier: 1 }, 'Asia/Bangkok', true);
+      return p.timeAttendanceRecords.some((r) => Math.abs(+r.clockIn! - +start) < HOUR && +r.clockOut! >= +end - HOUR / 2);
+    });
+    ids.push(...worked.filter((_, i) => i % 6 === 2).map((a) => a.id));
+  }
+  await tx.scheduleAssignment.updateMany({ where: { id: { in: ids } }, data: { isOvertime: true } });
 }
 
 async function main() {

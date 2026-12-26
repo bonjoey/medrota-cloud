@@ -1,3 +1,5 @@
+import { OvertimeService } from '../overtime/overtime.service';
+import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { fetchAdjacentAssignments } from './adjacent-assignments';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -43,6 +45,7 @@ export class SchedulesService {
     private readonly auditLog: AuditLogService,
     private readonly aiServiceClient: AiServiceClient,
     private readonly fatigue: FatigueService,
+    private readonly overtime: OvertimeService,
   ) {}
 
   async create(dto: CreateScheduleDto, actor: ActorContext) {
@@ -254,13 +257,13 @@ export class SchedulesService {
   }
 
   /** ติ๊ก OT หลังประกาศตาราง: นับเป็น OT ในรายงาน OT เท่านั้น คนและเวรในตารางคงเดิม */
-  async claimOvertime(scheduleId: string, assignmentId: string, claimed: boolean, actor: ActorContext) {
+  async claimOvertime(scheduleId: string, assignmentId: string, claimed: boolean, actor: CurrentUserPayload) {
     const schedule = await this.getScheduleOrThrow(scheduleId, actor);
     if (schedule.status !== 'PUBLISHED') throw new ConflictException('ตารางนี้ยังไม่ประกาศ ให้ติ๊ก OT ตอนกำหนดเวร');
     const before = await this.prisma.scheduleAssignment.findFirst({ where: { id: assignmentId, scheduleId } });
     if (!before) throw new NotFoundException('ไม่พบช่องเวรที่ระบุ');
     if (before.isOvertime) throw new ConflictException('เวรนี้เป็น OT ในตารางที่ประกาศแล้ว แก้ไม่ได้');
-    return this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       // ล็อกรอบเดียวกับตอนปิดรอบ ไม่ให้ติ๊กแทรกระหว่างปิด
       const [period] = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT status::text AS status FROM overtime_periods
@@ -278,6 +281,8 @@ export class SchedulesService {
       });
       return after;
     });
+    await this.overtime.recalculateIfOpen({ month: schedule.month, year: schedule.year }, actor);
+    return saved;
   }
 
   async removeAssignment(scheduleId: string, assignmentId: string, actor: ActorContext) {

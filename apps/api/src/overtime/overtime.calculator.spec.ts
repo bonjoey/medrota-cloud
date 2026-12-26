@@ -56,6 +56,31 @@ const run = (assignments: AssignmentInput[], attendance: AttendanceInput[], poli
   });
 
 describe('calculateMonth', () => {
+  describe('นับเฉพาะเวรที่ติ๊ก OT', () => {
+    const ticked = { method: 'TICKED_SHIFT' as const };
+    const ot = (date: string, code: keyof typeof SHIFTS) => ({ ...shift(date, code), isOvertime: true });
+
+    it('อยู่ต่อหลังเลิกเวรโดยไม่ได้ติ๊ก ไม่เป็น OT', () => {
+      const [l] = run([shift('2026-11-02', 'A')], [punch('2026-11-02 16:00', '2026-11-03 02:00')], ticked);
+      expect([l.calculatedOtMinutes, l.actualMinutes, l.needsReview]).toEqual([0, 600, false]);
+    });
+
+    it('เวรที่ติ๊กได้เต็มเวรพอดี ไม่ขึ้นกับสายเล็กน้อย การอยู่ต่อ หรือตัวคูณของเวร', () => {
+      const [late, over] = run(
+        [ot('2026-11-02', 'N'), ot('2026-11-05', 'A')],
+        [punch('2026-11-03 00:30', '2026-11-03 08:00'), punch('2026-11-05 16:00', '2026-11-06 02:00')],
+        ticked,
+      );
+      for (const l of [late, over]) expect([l.calculatedOtMinutes, l.multiplier, l.needsReview]).toEqual([480, 1, false]);
+    });
+
+    it('เวรที่ติ๊กแต่ทำขาดเกิน 1 ชม. ต้องให้ผู้ตรวจยืนยัน ไม่มาเลยไม่ได้ OT', () => {
+      const [half, absent] = run([ot('2026-11-02', 'M'), ot('2026-11-05', 'M')], [punch('2026-11-02 08:00', '2026-11-02 12:00')], ticked);
+      expect([half.calculatedOtMinutes, half.needsReview]).toEqual([480, true]);
+      expect([absent.kind, absent.calculatedOtMinutes]).toEqual(['ABSENT', 0]);
+    });
+  });
+
   it('เวรที่ติ๊ก OT นับทั้งเวรเป็น OT รวมเวลาที่ทำต่อหลังเลิกเวร', () => {
     const ot = { ...shift('2026-11-02', 'A'), isOvertime: true };
     expect(run([ot], [punch('2026-11-02 16:00', '2026-11-03 00:05')])[0]).toMatchObject({ actualMinutes: 480, calculatedOtMinutes: 480, multiplier: 1.1 });
