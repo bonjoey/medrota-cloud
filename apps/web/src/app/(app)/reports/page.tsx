@@ -17,7 +17,7 @@ import { Alert, Card, PageHeader, Spinner } from '@/components/ui';
 
 const LEAVE_TYPE_LABELS: Record<string, string> = {
   SICK: 'ลาป่วย',
-  VACATION: 'ลาพักผ่อน',
+  VACATION: 'ลาพักร้อน',
   PERSONAL: 'ลากิจ',
   EMERGENCY: 'ลาฉุกเฉิน',
   OTHER: 'อื่น ๆ',

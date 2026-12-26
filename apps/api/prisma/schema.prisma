@@ -540,6 +540,8 @@ model OvertimePolicy {
   /// เวรที่ตั้ง crossesMidnight แต่เริ่มหลังเที่ยงคืน (เช่น ดึก 00:00-08:00) ของวันที่ D
   /// true = ทำงานเช้ามืดของวันที่ D+1 (ตรงกับที่ Solver ตีความ), false = วันที่ D
   midnightShiftNextDay     Boolean        @default(true)
+  /// ภาษีหัก ณ ที่จ่าย (%) ที่แสดงในหลักฐานการจ่ายเงินค่าตอบแทน
+  withholdingTaxPercent    Decimal        @default(7) @db.Decimal(5, 2)
   updatedById              String?
   createdAt                DateTime       @default(now())
   updatedAt                DateTime       @updatedAt
@@ -563,6 +565,8 @@ model OvertimePeriod {
   year             Int
   status           OvertimePeriodStatus @default(OPEN)
   lastCalculatedAt DateTime?
+  /// ค่าจากหลักเกณฑ์ตอนคำนวณ รอบที่ปิดแล้วจึงไม่เปลี่ยนตามหลักเกณฑ์ใหม่
+  withholdingTaxPercent Decimal           @default(7) @db.Decimal(5, 2)
   closedAt         DateTime?
   closedById       String?
   lastExportedAt   DateTime?

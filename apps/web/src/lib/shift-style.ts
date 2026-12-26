@@ -29,7 +29,9 @@ export const SHIFT_STYLE: Record<ShiftKind, CellStyle> = {
   NIGHT: { label: 'ดึก', letter: 'ด', bg: '#E8DFFD', bar: '#8B5CF6', text: '#5B21B6', chart: '#7C3AED' },
 };
 export const OFF_STYLE: CellStyle = { label: 'วันหยุด', letter: '', bg: '#FFD9D9', bar: '#FF0606', text: '#B91C1C', chart: '#DC2626' };
-export const LEAVE_STYLE: CellStyle = { label: 'ลา', letter: 'ลา', bg: '#E5E7EB', bar: '#6B7280', text: '#374151', chart: '#6B7280' };
+/** V = ลาพักร้อน เห็นได้ทุกคนในหอ */
+export const VACATION_STYLE: CellStyle = { label: 'ลาพักร้อน', letter: 'V', bg: '#DCFCE7', bar: '#16A34A', text: '#166534', chart: '#16A34A' };
+export const LEAVE_STYLE: CellStyle = { label: 'ลาอื่น', letter: 'ลา', bg: '#E5E7EB', bar: '#6B7280', text: '#374151', chart: '#6B7280' };
 
 /** ตัวอักษรของเวรที่เป็น OT ใช้สีเดียวกันทุกประเภทเวร */
 export const OVERTIME_TEXT = '#0000FF';

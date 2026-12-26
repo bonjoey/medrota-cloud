@@ -7,9 +7,13 @@ const LINE = '#9CA3AF';
 
 export interface PdfColumn {
   label: string;
+  /** บรรทัดที่สองของหัวตาราง เช่น ชื่อวัน */
+  sub?: string;
   width: number;
   align?: 'left' | 'center' | 'right';
   shaded?: boolean;
+  /** สีตัวอักษรในแถวข้อมูล */
+  color?: string;
 }
 
 /** รายงาน A4 แนวนอนที่มีตารางเส้นตาราง ขึ้นหัวตารางใหม่ทุกหน้า */
@@ -47,7 +51,10 @@ export class PdfReport {
   }
 
   table(columns: PdfColumn[], rows: string[][], footer: string[][] = [], size = 7) {
-    const header = () => this.row(columns, columns.map((c) => c.label), size, true, '#E9F7F9');
+    const header = () => {
+      this.row(columns, columns.map((c) => c.label), size, true, '#E9F7F9');
+      if (columns.some((c) => c.sub)) this.row(columns, columns.map((c) => c.sub ?? ''), size, true, '#E9F7F9');
+    };
     this.ensure(48);
     header();
     for (const [i, cells] of [...rows, ...footer].entries()) {
@@ -65,7 +72,7 @@ export class PdfReport {
       if (background) this.doc.rect(x, this.y, c.width, height).fill(background);
       this.doc.lineWidth(0.4).strokeColor(LINE).rect(x, this.y, c.width, height).stroke();
       const cell = cells[i] ?? '';
-      const font = this.doc.font(bold ? 'bold' : 'regular').fillColor('#111827');
+      const font = this.doc.font(bold || c.color ? 'bold' : 'regular').fillColor((!fill && c.color) || '#111827');
       const inner = c.width - 3;
       let text = cell;
       // ย่อตัวอักษรก่อน แล้วค่อยตัดท้าย เพื่อไม่ให้ชื่อยาวล้นไปทับช่องถัดไป

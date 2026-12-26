@@ -6,6 +6,8 @@ import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpsertAssignmentDto } from './dto/upsert-assignment.dto';
 import { presentChangeLogs, STATUS_LABELS } from './change-log.presenter';
 import { nameViolations } from '../common/utils/staff-names.util';
+import { dutyFilter, fetchLeaveDays, LeaveDay } from '../common/utils/leave-days.util';
+import { monthRange } from '../common/utils/zoned-time.util';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchApprovedLeavesPayload } from '../common/utils/approved-leaves.util';
@@ -116,12 +118,14 @@ export class SchedulesService {
     });
 
     const ward = await this.prisma.ward.findUnique({ where: { id: schedule.wardId } });
+    const range = monthRange(schedule.year, schedule.month);
+    const leaveDays = await fetchLeaveDays(this.prisma, { id: { in: [...new Set(assignments.map((a) => a.userId))] } }, range.first, range.next);
 
     return {
       ...schedule,
       ward,
       assignments,
-      summary: this.computeSummary(assignments),
+      summary: this.computeSummary(assignments, leaveDays),
     };
   }
 
@@ -129,14 +133,17 @@ export class SchedulesService {
   private computeSummary(
     assignments: Array<{
       userId: string;
+      date: Date;
       isOvertime: boolean;
       user: { id: string; fullName: string; employeeCode: string };
       shiftType: { code: string; startTime: string; endTime: string; crossesMidnight: boolean };
     }>,
+    leaveDays: LeaveDay[],
   ) {
+    const onDuty = dutyFilter(leaveDays);
     const byUser = new Map<
       string,
-      { userId: string; fullName: string; employeeCode: string; totalShifts: number; totalHours: number; overtimeShifts: number; byShiftTypeCode: Record<string, number> }
+      { userId: string; fullName: string; employeeCode: string; totalShifts: number; totalHours: number; overtimeShifts: number; vacationDays: number; byShiftTypeCode: Record<string, number> }
     >();
 
     for (const a of assignments) {
@@ -148,9 +155,11 @@ export class SchedulesService {
           totalShifts: 0,
           totalHours: 0,
           overtimeShifts: 0,
+          vacationDays: leaveDays.filter((l) => l.userId === a.userId && l.leaveType === 'VACATION').length,
           byShiftTypeCode: {},
         });
       }
+      if (!onDuty(a)) continue;
       const row = byUser.get(a.userId)!;
       row.totalShifts += 1;
       if (a.isOvertime) row.overtimeShifts += 1;

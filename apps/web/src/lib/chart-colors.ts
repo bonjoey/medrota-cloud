@@ -7,7 +7,7 @@ export const OT_COLOR = '#C0265E';
 export const STREAK_COLORS = ['#FBBF24', '#F97316', '#DC2626', '#8F1414'];
 export const LEAVE_META: Record<LeaveType, { label: string; color: string }> = {
   SICK: { label: 'ลาป่วย', color: '#1467B3' },
-  VACATION: { label: 'ลาพักผ่อน', color: '#E08A00' },
+  VACATION: { label: 'ลาพักร้อน', color: '#E08A00' },
   PERSONAL: { label: 'ลากิจ', color: '#0F9D8A' },
   EMERGENCY: { label: 'ลาฉุกเฉิน', color: '#C0265E' },
   OTHER: { label: 'อื่น ๆ', color: '#6B7280' },

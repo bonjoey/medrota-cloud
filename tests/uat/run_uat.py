@@ -140,7 +140,7 @@ def grid(g):
     for label in g.locator('tbody td button[aria-label]').evaluate_all('els => els.map(e => e.getAttribute("aria-label"))'):
         m = re.match(r'(.+) วันที่ (\d+) (.*)$', label)
         if m:
-            cells[(m[1], int(m[2]))] = re.sub(r'^(เวร\S+).*', r'\1', m[3])
+            cells[(m[1], int(m[2]))] = re.sub(r'^(?:ลา\S+ \+ )?(เวร\S+).*', r'\1', m[3])
     return cells
 
 
@@ -721,7 +721,7 @@ def ask_leave(g, start, end):
 def _(t):
     g = t.open('/leaves')
     left = g.get_by_label('วันลาคงเหลือของฉัน').inner_text()
-    assert re.search(r'ลาพักผ่อนคงเหลือ\s+1 วัน', left), left
+    assert re.search(r'ลาพักร้อนคงเหลือ\s+1 วัน', left), left
     msg = ask_leave(g, '2027-01-25', '2027-01-27').locator('.bg-red-50')
     msg.wait_for()
     t.shot()
@@ -817,7 +817,7 @@ def _(t):
     t.shot(card)
     left = g.get_by_label('วันลาคงเหลือของฉัน').inner_text().replace('\n', ' ')
     assert 'อนุมัติแล้ว' in card.inner_text(), card.inner_text()
-    assert re.search(r'ลาพักผ่อนคงเหลือ\s+9 วัน', left), left
+    assert re.search(r'ลาพักร้อนคงเหลือ\s+9 วัน', left), left
     return card.inner_text().replace('\n', ' · ') + ' · ' + left
 
 
@@ -1070,7 +1070,7 @@ def _(t):
     b.wait_for()
     g.wait_for_timeout(1500)
     t.shot()
-    return pdf_ok(t, save(t, lambda: b.click(), 'ot-claim.pdf'), ['อายุรกรรม', 'ล่วงเวลา'])
+    return pdf_ok(t, save(t, lambda: b.click(), 'ot-claim.pdf'), ['นอกเวลาราชการ', 'อายุรกรรม'])
 
 
 # ---------- ความเหนื่อยล้า ----------
@@ -1355,7 +1355,7 @@ def _(t):
     x = save(t, lambda: btn(g, 'ส่งออก Excel').click(), 'work-report.xlsx')
     ws = openpyxl.load_workbook(x).active
     row = next([c.value for c in r] for r in ws.iter_rows() if r[1].value == nm)
-    filled = {i - 1 for i, v in enumerate(row) if 2 <= i < len(row) - 2 and v}
+    filled = {i - 1 for i, v in enumerate(row) if 2 <= i < 33 and v and 'เวร' in str(v)}
     assert ot_only and double, (ot_only, double)
     assert filled == normal and not any('OT' in str(v) for v in row), (filled, normal)
     assert '*' not in work and 'OT' not in work and 'หมายถึง' not in work, work[-600:]
@@ -1366,10 +1366,10 @@ def _(t):
     b.wait_for()
     g.wait_for_timeout(1500)
     q = save(t, lambda: b.click(), 'ot-report.pdf')
-    pdf_ok(t, q, ['อายุรกรรม', 'ล่วงเวลา'])
+    pdf_ok(t, q, ['นอกเวลาราชการ', 'อายุรกรรม'])
     claim = text(q)
-    assert '*' not in claim and ' ช ' not in claim, claim[-600:]
-    return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT มีเฉพาะชั่วโมงและเงิน OT'
+    assert '*' not in claim and 'OT' not in claim and 'หัก ณ' in claim and 'ช' in claim, claim[-900:]
+    return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT แสดง ช บ ด จำนวนเวร และภาษีหัก ณ ที่จ่าย'
 
 
 # ---------- ติ๊ก OT หลังประกาศ และกฎดึกต่อเช้า ----------
@@ -1422,6 +1422,48 @@ def _(t):
     t.shot()
     assert len(found) == 1, found
     return f'บ่าย-ดึก-เช้า ของ {name}: {found[0]}'
+
+
+# ---------- ลาพักร้อน (V) ----------
+@test(66, N)
+def _(t):
+    """หลังข้อ 38 MED1-03 ได้รับอนุมัติลาพักร้อนวันที่ 15"""
+    g = t.open('/department-schedule')
+    btn(g, 'เดือน').click()
+    btn(g, 'ถัดไป').click()
+    g.get_by_text(JAN).wait_for()
+    v = g.locator('tbody td button[aria-label*="ลาพักร้อน"]')
+    v.first.wait_for()
+    t.shot()
+    label = v.first.get_attribute('aria-label')
+    assert v.count() == 1 and 'วันที่ 15 ' in label and v.first.inner_text().strip().startswith('V'), (v.count(), label)
+    assert g.get_by_text('(V)').count() == 1, 'ต้องมีคำอธิบาย V'
+    return f'เพื่อนร่วมงานเห็น: {label}'
+
+
+@test(67, A)
+def _(t):
+    import openpyxl
+    g = open_schedule(t, MED1)
+    nm = g.locator('tbody td button[aria-label*="ลาพักร้อน"]').first.get_attribute('aria-label').split(' วันที่ ')[0]
+    x = save(t, lambda: btn(g, 'ส่งออก Excel').click(), 'vacation.xlsx')
+    rows = [[c.value for c in r] for r in openpyxl.load_workbook(x).active.iter_rows()]
+    head = next(r for r in rows if r[1] == 'ชื่อ-สกุล')
+    row = dict(zip(head, next(r for r in rows if r[1] == nm)))
+    assert row[15] == 'V' and row['ลาพักร้อน (V)'] == 1, row
+    n = sum(str(row[d]).count('เวร') for d in range(1, 32) if row[d])
+    assert row['รวมเวร'] == n and row['รวมชั่วโมง'] == n * 8, (n, row)
+    for r in rows[rows.index(head) + 1:]:
+        q = dict(zip(head, r))
+        used = sum(1 for d in range(1, 32) if q[d])
+        assert q['วันหยุด'] + used <= 31, q
+    p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'vacation.pdf')
+    pdf_ok(t, p, ['ลงชื่อ'])
+    table = g.locator('main table').last.locator('tbody tr').filter(has_text=nm)
+    cells = table.locator('td').all_inner_texts()
+    t.shot(table)
+    assert cells[4] == '1', cells
+    return f'{nm}: V 1 วัน ไม่นับเป็นเวร รวม {n} เวร {n * 8} ชม. ตรงกันทั้งหน้าจอและ Excel'
 
 
 def main():

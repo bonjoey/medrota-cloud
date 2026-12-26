@@ -154,8 +154,11 @@ export default function ScheduleDetailPage() {
     return map;
   }, [schedule]);
 
-  const isOnLeave = useCallback(
-    (userId: string, date: string) => leaves.some((l) => l.userId === userId && l.startDate.slice(0, 10) <= date && l.endDate.slice(0, 10) >= date),
+  const leaveOf = useCallback(
+    (userId: string, date: string) => {
+      const found = leaves.find((l) => l.userId === userId && l.startDate.slice(0, 10) <= date && l.endDate.slice(0, 10) >= date);
+      return found && (found.leaveType === 'VACATION' ? ('VACATION' as const) : ('OTHER' as const));
+    },
     [leaves],
   );
 
@@ -607,7 +610,7 @@ export default function ScheduleDetailPage() {
           return {
             shifts: shiftMap.get(key),
             proposed: proposal && shiftTypes.find((t) => t.code === proposal.shift_type_code),
-            onLeave: isOnLeave(userId, date),
+            leave: leaveOf(userId, date),
             off: scheduled.has(userId),
             violation: violationKeys.has(key),
           };
@@ -695,6 +698,7 @@ export default function ScheduleDetailPage() {
               <th className="px-4 py-2">จำนวนเวร</th>
               <th className="px-4 py-2">ชั่วโมงรวม</th>
               <th className="px-4 py-2">เวร OT</th>
+              <th className="px-4 py-2">ลาพักร้อน (วัน)</th>
               {shiftTypes.map((s) => (
                 <th key={s.id} className="px-4 py-2">
                   {s.name}
@@ -711,6 +715,7 @@ export default function ScheduleDetailPage() {
                 <td className="px-4 py-2">{row.totalShifts}</td>
                 <td className="px-4 py-2">{row.totalHours.toFixed(1)}</td>
                 <td className="px-4 py-2">{row.overtimeShifts}</td>
+                <td className="px-4 py-2">{row.vacationDays}</td>
                 {shiftTypes.map((s) => (
                   <td key={s.id} className="px-4 py-2">
                     {row.byShiftTypeCode[s.code] ?? 0}

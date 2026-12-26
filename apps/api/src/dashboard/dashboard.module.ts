@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PeriodQueryDto } from '../attendance/dto/attendance.dto';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, CurrentUserPayload } from '../common/decorators/current-user.decorator';
+import { dutyFilter, fetchLeaveDays } from '../common/utils/leave-days.util';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 import { SHIFT_KINDS, ShiftKind, shiftKindOf } from '../common/utils/shift-kind.util';
 import { DAY_MS, dateFromKey, dateKeyOf, monthRange, shiftDateKey } from '../common/utils/zoned-time.util';
@@ -86,7 +87,10 @@ export class DashboardService {
         { kind: shiftKindOf(t.startTime), hours: computeShiftHours(t.startTime, t.endTime, t.crossesMidnight) },
       ]),
     );
-    const shifts = rows.map((r) => ({
+    const personLeaveDays = await fetchLeaveDays(this.prisma, { id: { in: [...new Set(rows.map((r) => r.userId))] } }, from, shiftDateKey(range.next, PADDING_DAYS));
+    const onDuty = dutyFilter(personLeaveDays);
+    const typeById = new Map(types.map((t) => [t.id, t]));
+    const shifts = rows.filter((r) => onDuty({ ...r, shiftType: typeById.get(r.shiftTypeId)! })).map((r) => ({
       userId: r.userId,
       level: r.user.positionLevel,
       date: dateKeyOf(r.date),
