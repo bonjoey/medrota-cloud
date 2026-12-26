@@ -1372,6 +1372,58 @@ def _(t):
     return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT มีเฉพาะชั่วโมงและเงิน OT'
 
 
+# ---------- ติ๊ก OT หลังประกาศ และกฎดึกต่อเช้า ----------
+
+@test(64, A)
+def _(t):
+    nm = names(t)['MED1-12']
+    text = lambda p: subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout
+    g = open_schedule(t, MED1)
+    before_pdf = text(save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'before-claim.pdf'))
+    before_grid = grid(g)
+    day = min(d for (n, d), s in shifts_only(before_grid).items() if n == nm)
+    look = strips(g, nm, day)
+    cell(g, nm, day).click()
+    card = g.locator('[aria-label="รายละเอียดเวร"]')
+    box = card.get_by_label(re.compile('^นับ.*เป็น OT$')).first
+    with g.expect_response(lambda r: r.url.endswith('/overtime')) as res:
+        box.click()
+    assert res.value.ok, res.value.text()
+    t.shot()
+    assert box.is_checked()
+    g.reload()
+    cell(g, nm, day).wait_for()
+    assert grid(g) == before_grid and strips(g, nm, day) == look, 'ตารางต้องไม่เปลี่ยน'
+    after_pdf = text(save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'after-claim.pdf'))
+    assert after_pdf == before_pdf, 'รายงานปฏิบัติงานต้องไม่เปลี่ยน'
+    btn(g, 'ดูประวัติการแก้ไข').click()
+    log = g.locator('main ul.space-y-2 > li').first
+    log.wait_for()
+    assert 'ตารางไม่เปลี่ยน' in log.inner_text(), log.inner_text()
+    return f'ติ๊ก OT ให้ {nm} วันที่ {day} หลังประกาศได้ ตารางและรายงานปฏิบัติงานเหมือนเดิมทุกตัวอักษร และมีในประวัติ'
+
+
+@test(65, A)
+def _(t):
+    g = t.open('/scheduling-rules')
+    row = g.locator('tbody tr').filter(has_text='ห้ามขึ้นเวรเช้าต่อจากเวรดึกทันที')
+    row.wait_for()
+    t.shot()
+    assert row.get_by_role('button').count() == 0 and 'ปิดหรือลบไม่ได้' in row.inner_text()
+    g = open_schedule(t, MED2)
+    c = shifts_only(grid(g))
+    name, day = next((n, d) for (n, d), s in c.items() if s == 'เวรบ่าย' and d < 30 and (n, d + 1) not in c)
+    ed = add_shift(g, name, day, 'เวรดึก')
+    btn(ed, 'บันทึก 1 วัน').click()
+    ed.wait_for(state='detached')
+    g.wait_for_load_state('networkidle')
+    set_shift(g, name, day + 1, 'เวรเช้า')
+    found = [v for v in check_rules(g) if name in v and 'พักไม่ครบ' in v]
+    t.shot()
+    assert len(found) == 1, found
+    return f'บ่าย-ดึก-เช้า ของ {name}: {found[0]}'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])

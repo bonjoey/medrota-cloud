@@ -69,6 +69,12 @@ def shift_window(meta: dict, d: date) -> tuple[datetime, datetime] | None:
     return start, end
 
 
+def follows_directly(night: dict, following: dict, d: date) -> bool:
+    """เวรของวันถัดไปเริ่มทันทีที่เวรดึกลงวันที่ d จบ (ไม่มีเวลาพัก)"""
+    first, second = shift_window(night, d), shift_window(following, d + timedelta(days=1))
+    return bool(first and second and second[0] <= first[1])
+
+
 def max_consecutive_shifts(rules: list) -> int:
     """กฎบังคับเสมอแม้ไม่มีแถวกฎ — แถวกฎใช้เปลี่ยนตัวเลขเท่านั้น"""
     limits = [
@@ -120,6 +126,10 @@ class HardConstraintBuilder:
         self.fixed_by_user_date: dict[tuple[str, date], set[str]] = defaultdict(set)
         for fa in request.fixed_assignments:
             self.fixed_by_user_date[(fa.user_id, fa.date)].add(fa.shift_type_code)
+
+    def _pinned(self, u: str, d: date, sc: str) -> bool:
+        kept = not self._in_resolve_window(d) or self.request.keep_assigned_in_window
+        return self.resolve_window is not None and kept and sc in self.fixed_by_user_date.get((u, d), ())
 
     def max_shifts_on(self, u: str, d: date) -> int:
         """AI จัดให้วันละ 1 เวรเสมอ ยกเว้นวันที่หัวหน้าพยาบาลเพิ่มเวรเองไว้แล้วและถูกตรึง"""
@@ -316,12 +326,11 @@ class HardConstraintBuilder:
         """
         Hard: ห้าม Quick Return — เวรดึก (จบ 08:00) ต่อด้วยเวรเช้าวันถัดไป (เริ่ม 08:00) ถือว่า
         พักไม่ครบเกณฑ์ขั้นต่ำ (ruleKey = MIN_REST_HOURS)
+        ไม่มีแถวกฎก็ยังห้ามเวรที่เริ่มทันทีเมื่อเวรดึกจบ (ดึกต่อเช้า)
         """
         night_codes = [sc for sc, meta in self.shift_by_code.items() if meta.get("crossesMidnight")]
         morning_codes = [sc for sc, meta in self.shift_by_code.items() if not meta.get("crossesMidnight")]
         has_rule = any(r.rule_key == "MIN_REST_HOURS" and r.rule_type.value == "HARD" for r in self.request.rules)
-        if not has_rule or not night_codes:
-            return
 
         for u in self.users:
             for i, d in enumerate(self.days[:-1]):
@@ -330,12 +339,35 @@ class HardConstraintBuilder:
                     for mc in morning_codes:
                         if (u, d, nc) not in self.x or (u, next_day, mc) not in self.x:
                             continue
+                        if not has_rule and not follows_directly(self.shift_by_code[nc], self.shift_by_code[mc], d):
+                            continue
+                        # ตารางเดิมที่ตรึงไว้ผิดอยู่แล้ว ตัวจัดเวรแก้ไม่ได้ ปล่อยให้การตรวจกฎเป็นผู้รายงาน
+                        if not has_rule and self._pinned(u, d, nc) and self._pinned(u, next_day, mc):
+                            continue
                         lit = self._assume(
                             "MIN_REST_HOURS",
                             f"{u} ขึ้นเวร {nc} วันที่ {d.isoformat()} แล้วต้องไม่ขึ้นเวร {mc} "
                             f"วันที่ {next_day.isoformat()} ทันที (พักไม่ครบเกณฑ์ขั้นต่ำ)",
                         )
                         self.model.Add(self.x[(u, d, nc)] + self.x[(u, next_day, mc)] <= 1).OnlyEnforceIf(lit)
+
+    def add_rest_across_months(self) -> None:
+        """Hard: ดึกต่อเช้าข้ามเดือน — วันแรกและวันสุดท้ายของเดือนต้องดูเวรของเดือนข้างเคียงด้วย"""
+        for a in self.request.adjacent_assignments:
+            outer = self.shift_by_code.get(a.shift_type_code)
+            if a.user_id not in self.user_level or not outer:
+                continue
+            for day, step in ((self.days[0], -1), (self.days[-1], 1)):
+                if a.date != day + timedelta(days=step):
+                    continue
+                for sc, meta in self.shift_by_code.items():
+                    night, following, on = (outer, meta, a.date) if step == -1 else (meta, outer, day)
+                    if not night.get("crossesMidnight") or following.get("crossesMidnight"):
+                        continue
+                    if self._pinned(a.user_id, day, sc) or not follows_directly(night, following, on):
+                        continue
+                    lit = self._assume("MIN_REST_HOURS", f"{a.user_id} ต้องไม่ขึ้นเวรเช้าต่อจากเวรดึกข้ามเดือน (วันที่ {day.isoformat()})")
+                    self.model.Add(self.x[(a.user_id, day, sc)] == 0).OnlyEnforceIf(lit)
 
     def build_all(self) -> None:
         self.add_no_double_booking()
@@ -345,6 +377,7 @@ class HardConstraintBuilder:
         self.add_max_monthly_hours()
         self.add_max_consecutive_shift_type()
         self.add_min_rest_between_shifts()
+        self.add_rest_across_months()
         self.add_max_consecutive_shifts()
         self.add_fixed_assignment_pins()
         self.add_replacement_cap()
@@ -797,6 +830,27 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
                         locations=locate(chain),
                     )
                 )
+
+    # ดึกต่อเช้า — บังคับเสมอ (แถวกฎ MIN_REST_HOURS รายงานคู่ที่อยู่ในเดือนเองอยู่แล้ว)
+    rest_rule = any(r.rule_type.value == "HARD" and r.rule_key == "MIN_REST_HOURS" for r in request.rules)
+    for uid, row in timeline.items():
+        days = [a for _, _, a in row]
+        for cur in (a for a in days if a.shift_type_code in night_codes):
+            for nxt in (a for a in days if a.shift_type_code in morning_codes and a.date == cur.date + timedelta(days=1)):
+                inside = [x.assignment_id in in_month for x in (cur, nxt)]
+                if not any(inside) or (rest_rule and all(inside)):
+                    continue
+                if follows_directly(shift_by_code[cur.shift_type_code], shift_by_code[nxt.shift_type_code], cur.date):
+                    violations.append(
+                        ConflictViolation(
+                            rule_key="MIN_REST_HOURS",
+                            message=(
+                                f"{uid} ขึ้นเวร {cur.shift_type_code} วันที่ {cur.date.isoformat()} แล้วขึ้นเวร "
+                                f"{nxt.shift_type_code} วันที่ {nxt.date.isoformat()} ทันที (พักไม่ครบเกณฑ์ขั้นต่ำ)"
+                            ),
+                            locations=locate([cur, nxt]),
+                        )
+                    )
 
     for rule in request.rules:
         if rule.rule_type.value != "HARD":

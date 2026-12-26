@@ -124,6 +124,10 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
       })
     ).map((u) => ({ id: u.id, code: u.employeeCode, level: u.positionLevel }) as Person);
     let roster = fullRoster(people, dates, plan.prefix, 900 + index * 100);
+    // คนที่ลงเวรดึกคืนสุดท้ายของเดือนก่อน ขึ้นเวรเช้าวันที่ 1 ไม่ได้
+    const eve = dateFromKey(keyOf(first.getTime() - DAY));
+    const tired = new Set((await tx.scheduleAssignment.findMany({ where: { date: eve, shiftType: { code: 'NIGHT' }, user: { primaryWardId: wardId } } })).map((a) => a.userId));
+    roster = roster.filter((s) => !(s.date === dates[0] && s.code === 'MORNING' && tired.has(s.userId)));
     if (plan.status === 'DRAFT') roster = breakRules(roster, people[2].id, monthKey);
     const schedule = await tx.schedule.create({
       data: {

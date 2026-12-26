@@ -371,6 +371,7 @@ export class ShiftSwapsService {
           date: requesterAssignment.date,
           isManualOverride: true,
           isOvertime: requesterAssignment.isOvertime,
+          overtimeClaimed: requesterAssignment.overtimeClaimed,
         },
       });
       await tx.scheduleAssignment.create({
@@ -381,6 +382,7 @@ export class ShiftSwapsService {
           date: counterpartyAssignment.date,
           isManualOverride: true,
           isOvertime: counterpartyAssignment.isOvertime,
+          overtimeClaimed: counterpartyAssignment.overtimeClaimed,
         },
       });
       await tx.scheduleChangeLog.create({

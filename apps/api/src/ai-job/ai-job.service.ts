@@ -1,3 +1,4 @@
+import { fetchAdjacentAssignments } from '../schedules/adjacent-assignments';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PositionLevel } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -267,7 +268,7 @@ export class AiJobService {
         shiftName: shiftOf.get(a.shift_type_code)!.name,
         reasons: a.reasons,
       })),
-      removed: removed.map((a) => ({ isOvertime: a.isOvertime, assignmentId: a.id, userId: a.userId, fullName: a.user.fullName, date: dateKeyOf(a.date), shiftName: a.shiftType.name })),
+      removed: removed.map((a) => ({ isOvertime: a.isOvertime, overtimeClaimed: a.overtimeClaimed, assignmentId: a.id, userId: a.userId, fullName: a.user.fullName, date: dateKeyOf(a.date), shiftName: a.shiftType.name })),
     };
   }
 
@@ -292,6 +293,7 @@ export class AiJobService {
           date: dateFromKey(a.date),
           // รับเวรต่อจากคนที่ลา ถ้าเวรนั้นเป็น OT คนแทนก็ได้ OT
           isOvertime: removed.some((r) => r.isOvertime && r.date === a.date && r.shiftName === a.shiftName),
+          overtimeClaimed: removed.some((r) => r.overtimeClaimed && r.date === a.date && r.shiftName === a.shiftName),
           explanation: { reasons: a.reasons } as object,
         })),
       });
@@ -561,6 +563,7 @@ export class AiJobService {
           end_date: l.endDate.toISOString().slice(0, 10),
         })),
       holidays: holidays.map((h) => dateKeyOf(h.date)),
+      adjacent_assignments: await fetchAdjacentAssignments(this.prisma, staff.map((u) => u.id), { year, month }),
       required_fte: demand ?? [],
       fatigue_scores: fatigueScores,
       max_hours_per_month: hospital.maxHoursPerMonth,

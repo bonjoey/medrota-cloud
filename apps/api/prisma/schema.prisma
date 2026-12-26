@@ -333,6 +333,8 @@ model ScheduleAssignment {
 
   /// เวรนี้เป็น OT ทั้งเวร: ชั่วโมงที่ทำจริงทั้งหมดนับเป็น OT (ดู overtime.calculator.ts)
   isOvertime Boolean @default(false)
+  /// ติ๊ก OT หลังประกาศตาราง: มีผลเฉพาะการคำนวณและรายงาน OT ตารางเวรและรายงานปฏิบัติงานไม่เปลี่ยน
+  overtimeClaimed Boolean @default(false)
 
   isManualOverride Boolean @default(false) // แก้มือหลัง AI เสนอ — ต้องตรวจ Hard Constraint ซ้ำ (FR-A09)
 

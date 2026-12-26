@@ -131,7 +131,7 @@ export class OvertimeService {
             timeZone: hospital.timezone,
             policy: policyInput,
             hourlyRateSatang: rateSatang,
-            assignments: user.scheduleAssignments.map((a) => ({
+            assignments: user.scheduleAssignments.map((a) => ({ ...a, isOvertime: a.isOvertime || a.overtimeClaimed })).map((a) => ({
               id: a.id,
               wardId: a.schedule.wardId,
               date: a.date.toISOString().slice(0, 10),

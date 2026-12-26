@@ -9,6 +9,7 @@ interface ShiftSnapshot {
   shiftTypeId?: string;
   date?: string;
   isOvertime?: boolean;
+  overtimeClaimed?: boolean;
 }
 interface ReplacementChange {
   date: string;
@@ -48,6 +49,10 @@ export async function presentChangeLogs(prisma: PrismaService, hospitalId: strin
         const who = `${person(slot?.userId)} วันที่ ${day(slot)}`;
         if (!before) return [`${who}: เพิ่ม${shift(after as ShiftSnapshot)}`];
         if (!after) return [`${who}: เอา${shift(before as ShiftSnapshot)}ออก`];
+        const claimed = (after as ShiftSnapshot).overtimeClaimed;
+        if (claimed !== undefined && claimed !== ((before as ShiftSnapshot).overtimeClaimed ?? false)) {
+          return [`${who}: ${claimed ? 'นับ' : 'เลิกนับ'}${shift(after as ShiftSnapshot)}เป็น OT ในรายงาน OT (ตารางไม่เปลี่ยน)`];
+        }
         return [`${who}: ${shift(before as ShiftSnapshot)} → ${shift(after as ShiftSnapshot)}`];
       }
       case 'STATUS_CHANGE':

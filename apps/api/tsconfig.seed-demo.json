@@ -6,5 +6,5 @@
     "declaration": false,
     "incremental": false
   },
-  "include": ["prisma/seed-demo.ts", "prisma/seed-uat.ts"]
+  "include": ["prisma/seed-demo.ts", "prisma/seed-uat.ts", "prisma/import-ward-month.ts"]
 }
