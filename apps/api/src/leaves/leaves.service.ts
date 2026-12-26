@@ -1,3 +1,4 @@
+import { isNursing } from '../common/utils/position-level.util';
 import { dateFromKey, dateKeyOf, zonedDateKey } from '../common/utils/zoned-time.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { LeaveType } from '@prisma/client';
@@ -310,6 +311,8 @@ export class LeavesService {
     leave: { id: string; userId: string; startDate: Date; endDate: Date; user: { primaryWardId: string | null } },
     actor: CurrentUserPayload,
   ): Promise<string | null> {
+    const { positionLevel } = await this.prisma.user.findUniqueOrThrow({ where: { id: leave.userId }, select: { positionLevel: true } });
+    if (!isNursing(positionLevel)) return null;
     const shifts = await this.openShifts(leave);
     if (shifts.length === 0) return null;
     const { aiJobId } = await this.aiJobService.enqueueIncrementalResolve(
@@ -326,7 +329,7 @@ export class LeavesService {
     const leave = await this.getLeaveOrThrow(id, actor);
     if (leave.status !== 'APPROVED') throw new ConflictException('หาคนแทนได้เฉพาะคำขอลาที่อนุมัติแล้ว');
     const aiJobId = await this.startReplacement(leave, actor);
-    if (!aiJobId) throw new ConflictException('ไม่มีเวรของผู้ลาค้างในตารางแล้ว');
+    if (!aiJobId) throw new ConflictException('ไม่มีเวรของผู้ลาค้างในตาราง หรือผู้ลาเป็นเจ้าหน้าที่ประจำแผนก ซึ่งต้องจัดคนแทนเอง');
     return { aiJobId };
   }
 

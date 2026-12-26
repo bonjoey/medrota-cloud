@@ -92,7 +92,7 @@ export class OvertimeService {
       roundingMinutes: policy.roundingMinutes,
       midnightShiftNextDay: policy.midnightShiftNextDay,
     };
-    const rates = { RN: policy.hourlyRateRn, PN: policy.hourlyRatePn, NA: policy.hourlyRateNa };
+    const rates = { RN: policy.hourlyRateRn, PN: policy.hourlyRatePn, NA: policy.hourlyRateNa, STAFF: policy.hourlyRateStaff ?? policy.hourlyRateNa };
 
     const result = await this.prisma.$transaction(
       async (tx) => {
@@ -560,7 +560,7 @@ export class OvertimeService {
         g.n[3] += l.actualMinutes;
       }
     }
-    const order = ['RN', 'PN', 'NA'];
+    const order = ['RN', 'PN', 'NA', 'STAFF'];
     return {
       calculatedAt: period.lastCalculatedAt,
       rows: [...groups.values()]

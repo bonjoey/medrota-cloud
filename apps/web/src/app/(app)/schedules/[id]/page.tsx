@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { canApproveSchedule, canEditSchedule, canExportSchedule } from '@/lib/roles';
 import {
+  positionLabel,
   ApiError,
   aiJobsApi,
   downloadScheduleExport,
@@ -341,7 +342,7 @@ export default function ScheduleDetailPage() {
   const goPrev = view === 'week' && weekIndex > 0 ? () => setWeekIndex(weekIndex - 1) : openSibling(before.getFullYear(), before.getMonth() + 1);
   const goNext =
     view === 'week' && weekIndex < weeks.length - 1 ? () => setWeekIndex(weekIndex + 1) : openSibling(after.getFullYear(), after.getMonth() + 1);
-  const people: RosterPerson[] = staff.map((u) => ({ id: u.id, name: u.fullName, sub: `${u.positionLevel} · ${u.employeeCode}` }));
+  const people: RosterPerson[] = staff.map((u) => ({ id: u.id, name: u.fullName, sub: `${positionLabel(u.positionLevel)} · ${u.employeeCode}` }));
   const scheduled = new Set(schedule.assignments.map((a) => a.userId));
   const openShifts = (openCell && shiftMap.get(`${openCell.person.id}_${openCell.date}`)) || [];
   const editing = openCell?.mode === 'edit' ? (openShifts.find((s) => s.id === openCell.assignmentId) ?? openShifts[0]) : undefined;

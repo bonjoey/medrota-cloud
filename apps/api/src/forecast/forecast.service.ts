@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PositionLevel, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { NursingLevel } from '../common/utils/position-level.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { AiServiceClient, RequiredByShift } from '../ai-service/ai-service.client';
@@ -13,7 +14,7 @@ import { UpsertStandardDto } from './dto/forecast.dto';
 
 const HORIZON_DAYS = 60;
 const HISTORY_ON_CHART = 90;
-const LEVELS: PositionLevel[] = ['RN', 'PN', 'NA'];
+const LEVELS: NursingLevel[] = ['RN', 'PN', 'NA'];
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** INT-06, FR-AI02, FR-R05: ข้อมูลผู้ป่วย เกณฑ์อัตรากำลัง และการคาดการณ์กำลังคน */

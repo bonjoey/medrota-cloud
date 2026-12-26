@@ -1,3 +1,4 @@
+import { positionLabel } from '../common/utils/position-level.util';
 import { resolveSigners } from './report-signers';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Workbook } from 'exceljs';
@@ -201,7 +202,7 @@ export class ReportsService {
       columns,
       rows.map((row, i) => [
         String(i + 1),
-        row.positionLevel,
+        positionLabel(row.positionLevel),
         row.fullName,
         ...dateKeys.map((d) => {
           const leave = row.leaveByDate[d] && (row.leaveByDate[d] === 'VACATION' ? 'V' : 'ลา');
@@ -290,7 +291,7 @@ export class ReportsService {
       rows.map((r, i) => [
         String(i + 1),
         r.user.fullName,
-        r.positionLevel,
+        positionLabel(r.positionLevel),
         String(Math.round(Number(r.hourlyRate) * SHIFT_HOURS * 100) / 100),
         ...dateKeys.map((d) => SHIFT_KINDS.filter((k) => r.byDate.get(d)?.has(k)).map((k) => SHIFT_LETTERS[k]).join('')),
         String(r.byDate.size),

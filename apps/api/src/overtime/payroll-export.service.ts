@@ -1,3 +1,4 @@
+import { positionLabel } from '../common/utils/position-level.util';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Workbook, Worksheet } from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
@@ -63,7 +64,7 @@ export class PayrollExportService {
       rows.set(r.userId, {
         employeeCode: r.user.employeeCode,
         fullName: r.user.fullName,
-        positionLevel: r.positionLevel,
+        positionLevel: positionLabel(r.positionLevel),
         wardName: r.ward?.name ?? '',
         otHours: Number(r.otHours),
         otAmount: Number(r.otAmount),
@@ -77,7 +78,7 @@ export class PayrollExportService {
       const row = rows.get(a.userId) ?? {
         employeeCode: a.user.employeeCode,
         fullName: a.user.fullName,
-        positionLevel: a.user.positionLevel,
+        positionLevel: positionLabel(a.user.positionLevel),
         wardName: a.user.primaryWard?.name ?? '',
         otHours: 0,
         otAmount: 0,

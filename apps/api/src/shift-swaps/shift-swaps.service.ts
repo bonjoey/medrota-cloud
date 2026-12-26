@@ -1,3 +1,4 @@
+import { isNursing, positionLabel } from '../common/utils/position-level.util';
 import { fetchAdjacentAssignments } from '../schedules/adjacent-assignments';
 import { nameViolations } from '../common/utils/staff-names.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
@@ -72,7 +73,7 @@ export class ShiftSwapsService {
     // — ห้ามแลกข้ามระดับ เพราะจะทำให้โครงสร้างกำลังคนต่อเวรผิดจากแผนที่ AI/Admin ตั้งใจไว้
     if (requesterAssignment.user.positionLevel !== counterpartyAssignment.user.positionLevel) {
       throw new BadRequestException(
-        `แลกเวรได้เฉพาะระหว่างบุคลากรระดับตำแหน่งเดียวกัน (${requesterAssignment.user.positionLevel} ↔ ${counterpartyAssignment.user.positionLevel})`,
+        `แลกเวรได้เฉพาะระหว่างบุคลากรระดับตำแหน่งเดียวกัน (${positionLabel(requesterAssignment.user.positionLevel)} ↔ ${positionLabel(counterpartyAssignment.user.positionLevel)})`,
       );
     }
 
@@ -130,7 +131,7 @@ export class ShiftSwapsService {
     const monthEnd = new Date(schedule.year, schedule.month, 0);
 
     const [assignments, rules, shiftTypes, approvedLeaves] = await Promise.all([
-      this.prisma.scheduleAssignment.findMany({ where: { scheduleId }, include: { shiftType: true } }),
+      this.prisma.scheduleAssignment.findMany({ where: { scheduleId }, include: { shiftType: true, user: { select: { positionLevel: true } } } }),
       this.prisma.schedulingRule.findMany({
         where: {
           hospitalId: actor.hospitalId,
@@ -164,6 +165,7 @@ export class ShiftSwapsService {
         date: a.date.toISOString().slice(0, 10),
         shift_type_code: a.shiftType.code,
       })),
+      support_user_ids: assignments.filter((a) => !isNursing(a.user.positionLevel)).map((a) => a.userId),
       adjacent_assignments: await fetchAdjacentAssignments(this.prisma, assignments.map((a) => a.userId), schedule),
       shift_types: shiftTypes.map((s) => ({
         code: s.code,

@@ -117,11 +117,12 @@ enum Role {
   @@map("role")
 }
 
-/// RN/PN/NA ตาม Glossary ของ PRD
+/// RN/PN/NA ตาม Glossary ของ PRD / STAFF = เจ้าหน้าที่ประจำแผนก ไม่ใช่บุคลากรพยาบาล จึงไม่นับในกำลังคนขั้นต่ำและ AI ไม่จัดเวรให้
 enum PositionLevel {
   RN
   PN
   NA
+  STAFF
 
   @@map("position_level")
 }
@@ -535,6 +536,8 @@ model OvertimePolicy {
   hourlyRateRn             Decimal        @db.Decimal(10, 2)
   hourlyRatePn             Decimal        @db.Decimal(10, 2)
   hourlyRateNa             Decimal        @db.Decimal(10, 2)
+  /// ไม่ตั้ง = ใช้อัตรา NA
+  hourlyRateStaff          Decimal?       @db.Decimal(10, 2)
   graceMinutes             Int            @default(15)
   minOtMinutes             Int            @default(30)
   roundingMinutes          Int            @default(30)

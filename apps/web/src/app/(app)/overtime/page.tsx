@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
+  positionLabel,
   ApiError,
   overtimeApi,
   usersApi,
@@ -153,7 +154,7 @@ export default function OvertimePage() {
                     <td className="px-3 py-2">
                       {r.user.fullName}
                       <span className="block text-gray-500">
-                        {r.user.employeeCode} · {r.positionLevel}
+                        {r.user.employeeCode} · {positionLabel(r.positionLevel)}
                       </span>
                     </td>
                     <td className="px-3 py-2">{r.ward?.name ?? '–'}</td>
@@ -391,6 +392,7 @@ const EMPTY_POLICY = {
   hourlyRateRn: '',
   hourlyRatePn: '',
   hourlyRateNa: '',
+  hourlyRateStaff: '',
   withholdingTaxPercent: '7',
   graceMinutes: '15',
   minOtMinutes: '30',
@@ -416,6 +418,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
                 hourlyRateRn: p.hourlyRateRn,
                 hourlyRatePn: p.hourlyRatePn,
                 hourlyRateNa: p.hourlyRateNa,
+                hourlyRateStaff: p.hourlyRateStaff ?? p.hourlyRateNa,
                 withholdingTaxPercent: p.withholdingTaxPercent,
                 graceMinutes: String(p.graceMinutes),
                 minOtMinutes: String(p.minOtMinutes),
@@ -440,6 +443,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         hourlyRateRn: Number(form.hourlyRateRn),
         hourlyRatePn: Number(form.hourlyRatePn),
         hourlyRateNa: Number(form.hourlyRateNa),
+        hourlyRateStaff: Number(form.hourlyRateStaff),
         withholdingTaxPercent: Number(form.withholdingTaxPercent),
         graceMinutes: Number(form.graceMinutes),
         minOtMinutes: Number(form.minOtMinutes),
@@ -481,10 +485,11 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
             </select>
           </Field>
           {form.method === 'MONTHLY_THRESHOLD' && numberField('monthlyStandardHours', 'ชั่วโมงมาตรฐานต่อเดือน', '0.5', '1')}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {numberField('hourlyRateRn', 'RN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRatePn', 'PN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRateNa', 'NA (บาท/ชม.)', '0.01', '0.01')}
+            {numberField('hourlyRateStaff', 'จนท. (บาท/ชม.)', '0.01', '0.01')}
           </div>
           <p className="text-sm text-gray-500">
             {form.method === 'TICKED_SHIFT'

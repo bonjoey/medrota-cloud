@@ -1524,6 +1524,38 @@ def _(t):
     return f'{nm}: V 1 วัน ไม่นับเป็นเวร รวม {n} เวร {n * 8} ชม. ตรงกันทั้งหน้าจอและ Excel'
 
 
+@test(69, A)
+def _(t):
+    """เจ้าหน้าที่ประจำแผนก: เพิ่มได้ ลงเวรได้ แต่ไม่นับเป็นพยาบาลขั้นต่ำ"""
+    g = t.open('/users')
+    btn(g, '+ เพิ่มผู้ใช้').click()
+    m = modal(g)
+    field(m, 'รหัสประจำตัว').fill('MED2-S1')
+    field(m, 'ชื่อ-สกุล').fill('สมศรี ประจำแผนก')
+    field(m, 'รหัสผ่านเริ่มต้น').fill(args.password)
+    field(m, 'ตำแหน่ง').select_option(label='เจ้าหน้าที่ประจำแผนก')
+    field(m, 'หอผู้ป่วย').select_option(label=MED2)
+    t.shot()
+    btn(m, 'บันทึก').click()
+    row = g.locator('tbody tr').filter(has_text='MED2-S1')
+    row.wait_for()
+    assert 'จนท.' in row.inner_text(), row.inner_text()
+    g = open_schedule(t, MED2)
+    c = shifts_only(grid(g))
+    day = min(range(1, 32), key=lambda d: sum(1 for (n, x), s in c.items() if x == d and s == 'เวรเช้า'))
+    for (n, x), s in list(c.items()):
+        if x == day and s == 'เวรเช้า':
+            set_shift(g, n, day, 'วันหยุด')
+    low = [v for v in check_rules(g) if 'เวรเช้า' in v and f'วันที่ {day} ' in v]
+    set_shift(g, 'สมศรี ประจำแผนก', day, 'เวรเช้า')
+    still = [v for v in check_rules(g) if 'เวรเช้า' in v and f'วันที่ {day} ' in v]
+    t.shot()
+    assert low and still, (low, still)
+    p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'staff.pdf')
+    pdf_ok(t, p, ['ลงชื่อ'])
+    return f'ลงเวรเช้าวันที่ {day} ให้เจ้าหน้าที่แล้ว ยังเตือนว่าพยาบาลไม่พอ: {still[0]}'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])

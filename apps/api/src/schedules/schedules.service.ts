@@ -1,3 +1,4 @@
+import { isNursing } from '../common/utils/position-level.util';
 import { OvertimeService } from '../overtime/overtime.service';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 import { fetchAdjacentAssignments } from './adjacent-assignments';
@@ -326,7 +327,7 @@ export class SchedulesService {
     const [assignments, rules, shiftTypes, approvedLeaves] = await Promise.all([
       this.prisma.scheduleAssignment.findMany({
         where: { scheduleId: id },
-        include: { shiftType: true },
+        include: { shiftType: true, user: { select: { positionLevel: true } } },
       }),
       this.prisma.schedulingRule.findMany({
         where: {
@@ -356,6 +357,7 @@ export class SchedulesService {
         date: a.date.toISOString().slice(0, 10),
         shift_type_code: a.shiftType.code,
       })),
+      support_user_ids: assignments.filter((a) => !isNursing(a.user.positionLevel)).map((a) => a.userId),
       adjacent_assignments: await fetchAdjacentAssignments(this.prisma, assignments.map((a) => a.userId), schedule),
       shift_types: shiftTypes.map((s) => ({
         code: s.code,

@@ -184,3 +184,10 @@ def test_morning_right_after_night_is_blocked_without_a_rule_row():
     assert _keys([("2026-01-05", "NIGHT"), ("2026-01-06", "MORNING")]) == ["MIN_REST_HOURS"]
     assert _keys([("2026-01-05", "AFTERNOON"), ("2026-01-05", "NIGHT"), ("2026-01-06", "MORNING")]) == ["MIN_REST_HOURS"]
     assert _keys([("2026-01-05", "NIGHT"), ("2026-01-06", "AFTERNOON")]) == []
+
+
+def test_department_staff_do_not_count_as_minimum_nurses():
+    rule = SchedulingRule(rule_key="MIN_STAFF_PER_SHIFT", rule_type="HARD", parameters={"shiftCode": "MORNING", "min": 1})
+    shifts = [(f"2026-01-{d:02d}", "MORNING") for d in range(1, 32, 1)]
+    assert _keys(shifts, [rule]) == []
+    assert set(_keys(shifts, [rule], support_user_ids=["u1"])) == {"MIN_STAFF_PER_SHIFT"}

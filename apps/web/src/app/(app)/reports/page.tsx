@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChartPieIcon } from '@heroicons/react/24/outline';
 import {
+  positionLabel,
   ApiError,
   overtimeApi,
   reportsApi,
@@ -102,7 +103,7 @@ export default function ReportsPage() {
                     {manpower.rows.map((r) => (
                       <tr key={`${r.wardName}-${r.positionLevel}`} className="border-t border-gray-100">
                         <td className="px-3 py-2">{r.wardName}</td>
-                        <td className="px-3 py-2">{r.positionLevel}</td>
+                        <td className="px-3 py-2">{positionLabel(r.positionLevel)}</td>
                         <td className="px-3 py-2 text-right">{r.actualPeople}/{r.plannedPeople}</td>
                         <td className="px-3 py-2 text-right">{r.actualShifts}/{r.plannedShifts}</td>
                         <td className={`px-3 py-2 text-right ${r.varianceShifts < 0 ? 'text-risk-critical' : ''}`}>
