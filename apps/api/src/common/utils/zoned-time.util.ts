@@ -69,3 +69,7 @@ export function monthsBetween(fromKey: string, toKey: string): Array<{ year: num
   }
   return out;
 }
+
+const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+/** "2027-01-05" → "5 ม.ค." สำหรับข้อความที่ผู้ใช้อ่าน */
+export const thaiDay = (dateKey: string) => `${Number(dateKey.slice(8, 10))} ${THAI_MONTHS_SHORT[Number(dateKey.slice(5, 7)) - 1]}`;

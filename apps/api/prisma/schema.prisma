@@ -35,6 +35,9 @@ model Hospital {
   minHoursPerMonth Int?
   maxHoursPerMonth Int?
 
+  /// ผู้ลงนามท้ายรายงานตารางเวร 4 ช่อง [{ name, title, position }] (ดู report-signers.ts)
+  reportSigners Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -86,6 +89,8 @@ model Ward {
   name         String
   wardType     WardType
   building     String?
+  /// ผู้ลงนามเฉพาะหอ แทนค่าของโรงพยาบาลในช่องเดียวกัน
+  reportSigners Json?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -326,6 +331,9 @@ model ScheduleAssignment {
   shiftType   ShiftType @relation(fields: [shiftTypeId], references: [id])
   date        DateTime  @db.Date
 
+  /// เวรนี้เป็น OT ทั้งเวร: ชั่วโมงที่ทำจริงทั้งหมดนับเป็น OT (ดู overtime.calculator.ts)
+  isOvertime Boolean @default(false)
+
   isManualOverride Boolean @default(false) // แก้มือหลัง AI เสนอ — ต้องตรวจ Hard Constraint ซ้ำ (FR-A09)
 
   /// Explainability Layer (AIP-01): เหตุผลที่มอบหมายเวรนี้ + ผลกระทบถ้าเปลี่ยนตัว
@@ -381,6 +389,9 @@ model ShiftSwapRequest {
 
   /// ผลตรวจ Hard Constraint + Fatigue Score ทั้งสองฝ่าย (FR-AI01, FR-AI03) ก่อนเสนอให้อนุมัติ
   constraintCheckResult Json?
+
+  /// เวรของทั้งสองฝ่ายตอนยื่น เก็บไว้เพราะแลกสำเร็จแล้วเวรเดิมถูกลบ
+  shifts Json?
 
   decidedById      String?
   decidedAt        DateTime?

@@ -20,8 +20,8 @@ const SOFT_RULE_KEYS = ['NIGHT_SHIFT_FAIRNESS', 'HOLIDAY_SHIFT_FAIRNESS', 'SHIFT
 const RULE_LABELS: Record<string, string> = {
   MIN_STAFF_PER_SHIFT: 'จำนวนเจ้าหน้าที่ขั้นต่ำต่อเวร',
   MAX_CONSECUTIVE_NIGHT_SHIFTS: 'จำนวนเวรดึกต่อเนื่องสูงสุด',
-  MIN_REST_HOURS: 'ห้าม Quick Return (พักไม่พอระหว่างเวร)',
-  APPROVED_LEAVE_BLOCK: 'ห้ามจัดเวรช่วงที่มีใบลาอนุมัติแล้ว (รอ MVP 3)',
+  MIN_REST_HOURS: 'ห้ามขึ้นเวรต่อกันโดยพักไม่พอ',
+  APPROVED_LEAVE_BLOCK: 'ห้ามจัดเวรช่วงที่มีใบลาอนุมัติแล้ว',
   NIGHT_SHIFT_FAIRNESS: 'ความเป็นธรรมของเวรดึก',
   HOLIDAY_SHIFT_FAIRNESS: 'ความเป็นธรรมของเวรวันหยุด',
   SHIFT_PATTERN_CONTINUITY: 'ความต่อเนื่องของรูปแบบเวร',
@@ -166,7 +166,7 @@ export default function SchedulingRulesPage() {
     <div>
       <PageHeader
         title="กฎการจัดเวร"
-        description="Hard Constraint บังคับเสมอ, Soft Constraint ให้คะแนนน้ำหนัก — ใช้โดย AI Solver และระบบตรวจความขัดแย้ง"
+        description="กฎบังคับห้ามผิด ส่วนกฎให้น้ำหนักระบบพยายามทำตาม ใช้ทั้งตอน AI จัดเวรและตอนตรวจกฎ"
         actions={<Button onClick={openCreate}>+ เพิ่มกฎ</Button>}
       />
 
@@ -193,7 +193,7 @@ export default function SchedulingRulesPage() {
                 <tr key={r.id} className="border-b border-gray-100">
                   <td className="px-4 py-3">
                     <Badge color={r.ruleType === 'HARD' ? '#DC2626' : '#3B82F6'}>
-                      {r.ruleType === 'HARD' ? 'Hard' : 'Soft'}
+                      {r.ruleType === 'HARD' ? 'บังคับ' : 'ให้น้ำหนัก'}
                     </Badge>
                   </td>
                   <td className="px-4 py-3">{RULE_LABELS[r.ruleKey] ?? r.ruleKey}</td>
@@ -237,8 +237,8 @@ export default function SchedulingRulesPage() {
                   setForm({ ...form, ruleType, ruleKey: keys[0] });
                 }}
               >
-                <option value="HARD">Hard Constraint (บังคับเสมอ)</option>
-                <option value="SOFT">Soft Constraint (ให้คะแนนน้ำหนัก)</option>
+                <option value="HARD">บังคับเสมอ</option>
+                <option value="SOFT">พยายามทำตาม (ให้น้ำหนัก)</option>
               </select>
             </Field>
             <Field label="กฎ">
@@ -268,7 +268,7 @@ export default function SchedulingRulesPage() {
                     <option value="">— เลือกประเภทเวร —</option>
                     {shiftTypes.map((s) => (
                       <option key={s.id} value={s.code}>
-                        {s.code} — {s.name}
+                        {s.name}
                       </option>
                     ))}
                   </select>
@@ -293,7 +293,7 @@ export default function SchedulingRulesPage() {
                     <option value="">— ทุกประเภทเวร —</option>
                     {shiftTypes.map((s) => (
                       <option key={s.id} value={s.code}>
-                        {s.code} — {s.name}
+                        {s.name}
                       </option>
                     ))}
                   </select>
@@ -312,7 +312,7 @@ export default function SchedulingRulesPage() {
             )}
 
             {form.ruleType === 'SOFT' && (
-              <Field label="น้ำหนัก (Weight)">
+              <Field label="น้ำหนัก">
                 <input
                   type="number"
                   min="1"

@@ -163,6 +163,13 @@ export interface Department {
   wards?: Ward[];
 }
 
+/** ผู้ลงนามท้ายรายงานตารางเวร เรียงตามช่องที่ 1-4 */
+export interface ReportSigner {
+  name?: string;
+  title?: string;
+  position?: string;
+}
+
 export interface Ward {
   id: string;
   name: string;
@@ -170,6 +177,7 @@ export interface Ward {
   departmentId?: string | null;
   department?: Department | null;
   building?: string | null;
+  reportSigners?: Array<ReportSigner | null> | null;
 }
 
 export interface Hospital {
@@ -180,6 +188,7 @@ export interface Hospital {
   timezone: string;
   minHoursPerMonth?: number | null;
   maxHoursPerMonth?: number | null;
+  reportSigners?: Array<ReportSigner | null> | null;
 }
 
 export interface ShiftType {
@@ -223,6 +232,8 @@ export interface ScheduleAssignment {
   shiftType: ShiftType;
   date: string;
   isManualOverride: boolean;
+  /** เวรนี้เป็น OT ทั้งเวร */
+  isOvertime: boolean;
 }
 
 export interface ScheduleSummaryRow {
@@ -231,6 +242,7 @@ export interface ScheduleSummaryRow {
   employeeCode: string;
   totalShifts: number;
   totalHours: number;
+  overtimeShifts: number;
   byShiftTypeCode: Record<string, number>;
 }
 
@@ -259,11 +271,9 @@ export interface ConflictCheckResult {
 
 export interface ScheduleChangeLog {
   id: string;
-  changedById: string;
-  changeType: string;
-  beforeJson?: unknown;
-  afterJson?: unknown;
-  reason?: string | null;
+  changedBy: string;
+  details: string[];
+  reason: string | null;
   createdAt: string;
 }
 
@@ -376,6 +386,7 @@ export interface CreateWardPayload {
   wardType: WardType;
   departmentId?: string;
   building?: string;
+  reportSigners?: ReportSigner[];
 }
 
 export const wardsApi = {
@@ -437,7 +448,7 @@ export const schedulesApi = {
   create: (data: { wardId: string; month: number; year: number }) => post<Schedule>('/schedules', data),
   get: (id: string) => get<ScheduleDetail>(`/schedules/${id}`),
   summary: (id: string) => get<ScheduleSummaryRow[]>(`/schedules/${id}/summary`),
-  upsertAssignment: (id: string, data: { userId: string; shiftTypeId: string; date: string }) =>
+  upsertAssignment: (id: string, data: { userId: string; shiftTypeId: string; date: string; isOvertime?: boolean }) =>
     put<ScheduleAssignment>(`/schedules/${id}/assignments`, data),
   removeAssignment: (id: string, assignmentId: string) => del(`/schedules/${id}/assignments/${assignmentId}`),
   checkConflicts: (id: string) => post<ConflictCheckResult>(`/schedules/${id}/check-conflicts`),
@@ -497,6 +508,8 @@ export interface PersonalAssignment {
   shiftType: ShiftType;
   date: string;
   isManualOverride: boolean;
+  /** เวรนี้เป็น OT ทั้งเวร */
+  isOvertime: boolean;
 }
 
 export interface MyScheduleResponse {
@@ -517,6 +530,7 @@ export interface CalendarEntry {
   startTime: string;
   endTime: string;
   crossesMidnight: boolean;
+  isOvertime: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -559,7 +573,7 @@ export type SwapStatus =
 
 export interface LeaveImpactAssessment {
   affectedShifts: Array<{ date: string; shiftTypeCode: string; scheduleId: string }>;
-  understaffedShifts: Array<{ date: string; shiftTypeCode: string; currentCount: number; minimumRequired: number }>;
+  understaffedShifts: Array<{ date: string; shiftTypeCode: string; shiftName?: string; currentCount: number; minimumRequired: number }>;
   note?: string;
 }
 
@@ -592,7 +606,10 @@ export interface LeaveReplacement {
   removed: Array<{ fullName: string; date: string; shiftName: string }>;
 }
 
+export type LeaveBalance = Record<'VACATION' | 'SICK' | 'PERSONAL', number>;
+
 export const leavesApi = {
+  balance: () => get<LeaveBalance>('/leaves/balance'),
   list: (query: { status?: LeaveStatus; userId?: string } = {}) => {
     const params = new URLSearchParams();
     if (query.status) params.set('status', query.status);
@@ -617,6 +634,12 @@ export const leavesApi = {
     post<LeaveRequestRecord>(`/leaves/${id}/reject`, { rejectionReason }),
 };
 
+export interface SwapShift {
+  date: string;
+  shiftName: string;
+  isOvertime: boolean;
+}
+
 export interface ShiftSwapRequestRecord {
   id: string;
   requesterId: string;
@@ -625,6 +648,7 @@ export interface ShiftSwapRequestRecord {
   counterparty: { id: string; fullName: string; employeeCode: string };
   requesterAssignmentId: string;
   counterpartyAssignmentId: string;
+  shifts?: { requester: SwapShift | null; counterparty: SwapShift | null };
   status: SwapStatus;
   constraintCheckResult?: ConflictCheckResult | null;
   decidedById?: string | null;

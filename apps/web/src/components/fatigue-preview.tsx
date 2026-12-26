@@ -36,7 +36,7 @@ export function FatiguePreviewCard({ scheduleId }: { scheduleId: string }) {
       <Alert kind="info">
         <p className="font-medium">
           {data.atRisk === null
-            ? 'Ward นี้มีคนน้อย จึงแสดงความเสี่ยงให้หัวหน้าตึกเท่านั้น'
+            ? 'หอนี้มีคนน้อย จึงแสดงความเสี่ยงให้หัวหน้าตึกเท่านั้น'
             : `ถ้าประกาศตารางนี้ จะมี ${data.atRisk} จาก ${data.people} คนที่ความเหนื่อยล้าเกินเกณฑ์`}
         </p>
         {data.details && data.details.length > 0 && (

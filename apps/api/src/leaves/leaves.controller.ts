@@ -27,6 +27,11 @@ export class LeavesController {
     return this.leavesService.findAll(actor, { status, userId });
   }
 
+  @Get('balance')
+  balance(@CurrentUser() actor: CurrentUserPayload) {
+    return this.leavesService.balance(actor);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
     return this.leavesService.findOne(id, actor);

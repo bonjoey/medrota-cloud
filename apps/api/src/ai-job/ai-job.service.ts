@@ -8,8 +8,8 @@ import { CreateIncrementalResolveDto } from './dto/create-incremental-resolve.dt
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchForecastDemand } from '../forecast/forecast-demand.util';
 import { fetchPriorFatigueScores } from '../fatigue/fatigue-scores.util';
-import { dateFromKey, dateKeyOf, monthRange } from '../common/utils/zoned-time.util';
-import { withStaffNames } from '../common/utils/staff-names.util';
+import { dateFromKey, dateKeyOf, thaiDay, monthRange } from '../common/utils/zoned-time.util';
+import { readableMessages } from '../common/utils/staff-names.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 
@@ -239,7 +239,7 @@ export class AiJobService {
     });
     if (aiJob.status !== 'SUCCEEDED') {
       const reason = (aiJob.infeasibleReason as { explanation?: string } | null)?.explanation;
-      const [explanation] = reason ? await withStaffNames(this.prisma, actor.hospitalId, [reason]) : [null];
+      const [explanation] = reason ? await readableMessages(this.prisma, actor.hospitalId, [reason]) : [null];
       return { schedule, status: aiJob.status, explanation, added: [], removed: [] };
     }
     const wanted = (aiJob.resultPayload as unknown as ScheduleSuggestResult).assignments.filter(
@@ -267,7 +267,7 @@ export class AiJobService {
         shiftName: shiftOf.get(a.shift_type_code)!.name,
         reasons: a.reasons,
       })),
-      removed: removed.map((a) => ({ assignmentId: a.id, userId: a.userId, fullName: a.user.fullName, date: dateKeyOf(a.date), shiftName: a.shiftType.name })),
+      removed: removed.map((a) => ({ isOvertime: a.isOvertime, assignmentId: a.id, userId: a.userId, fullName: a.user.fullName, date: dateKeyOf(a.date), shiftName: a.shiftType.name })),
     };
   }
 
@@ -277,6 +277,11 @@ export class AiJobService {
     const changedSince = await this.prisma.scheduleChangeLog.count({ where: { scheduleId: schedule.id, createdAt: { gt: createdAt } } });
     if (changedSince > 0) throw new ConflictException('ตารางเวรถูกแก้หลังจากระบบคำนวณ กรุณากด "หาคนแทน" ใหม่');
 
+    const slots = new Map([...removed, ...added].map((x) => [`${x.date}|${x.shiftName}`, { date: x.date, shiftName: x.shiftName }]));
+    const inSlot = (list: Array<{ date: string; shiftName: string; fullName: string }>, s: { date: string; shiftName: string }) =>
+      list.filter((x) => x.date === s.date && x.shiftName === s.shiftName).map((x) => x.fullName);
+    const changes = [...slots.values()].map((s) => ({ ...s, out: inSlot(removed, s), in: inSlot(added, s) }));
+
     await this.prisma.$transaction(async (tx) => {
       await tx.scheduleAssignment.deleteMany({ where: { id: { in: removed.map((r) => r.assignmentId) } } });
       await tx.scheduleAssignment.createMany({
@@ -285,6 +290,8 @@ export class AiJobService {
           userId: a.userId,
           shiftTypeId: a.shiftTypeId,
           date: dateFromKey(a.date),
+          // รับเวรต่อจากคนที่ลา ถ้าเวรนั้นเป็น OT คนแทนก็ได้ OT
+          isOvertime: removed.some((r) => r.isOvertime && r.date === a.date && r.shiftName === a.shiftName),
           explanation: { reasons: a.reasons } as object,
         })),
       });
@@ -293,7 +300,7 @@ export class AiJobService {
           scheduleId: schedule.id,
           changedById: actor.userId,
           changeType: 'INCREMENTAL_RESOLVE',
-          afterJson: { aiJobId, added: added.length, removed: removed.length } as object,
+          afterJson: { aiJobId, added: added.length, removed: removed.length, changes } as object,
         },
       });
     });
@@ -312,7 +319,7 @@ export class AiJobService {
           userId: a.userId,
           category: 'SCHEDULE_CHANGED',
           title: 'คุณได้รับเวรเพิ่ม',
-          body: `${a.shiftName} วันที่ ${a.date} แทนผู้ที่ลา`,
+          body: `${a.shiftName} วันที่ ${thaiDay(a.date)} แทนผู้ที่ลา`,
           relatedEntityType: 'Schedule',
           relatedEntityId: schedule.id,
         })),
@@ -329,7 +336,7 @@ export class AiJobService {
       );
     }
     if (!aiJob.wardId) {
-      throw new BadRequestException('AiJob นี้ไม่ได้ผูกกับ Ward ใด ๆ');
+      throw new BadRequestException('งานนี้ไม่ได้ผูกกับหอผู้ป่วยใด');
     }
     assertWardScope(aiJob.wardId, actor);
     if (aiJob.jobType === 'INCREMENTAL_RESOLVE') return this.applyIncremental(aiJobId, aiJob.createdAt, actor);
@@ -372,7 +379,12 @@ export class AiJobService {
             },
           });
 
+      // เครื่องหมาย OT เป็นการตัดสินใจของหัวหน้า ถ้า AI ให้คนเดิมขึ้นเวรเดิม ต้องไม่หาย
+      const slotKey = (userId: string, date: Date, shiftTypeId: string) => `${userId}|${dateKeyOf(date)}|${shiftTypeId}`;
+      const overtimeSlots = new Set<string>();
       if (existingSchedule) {
+        const marked = await tx.scheduleAssignment.findMany({ where: { scheduleId: scheduleRow.id, isOvertime: true } });
+        for (const a of marked) overtimeSlots.add(slotKey(a.userId, a.date, a.shiftTypeId));
         await tx.scheduleAssignment.deleteMany({ where: { scheduleId: scheduleRow.id } });
       }
 
@@ -385,6 +397,7 @@ export class AiJobService {
             userId: a.user_id,
             shiftTypeId: shiftType.id,
             date: new Date(a.date),
+            isOvertime: overtimeSlots.has(slotKey(a.user_id, new Date(a.date), shiftType.id)),
             explanation: {
               reasons: a.reasons,
               change_impact_if_swapped: a.change_impact_if_swapped ?? null,
@@ -492,7 +505,7 @@ export class AiJobService {
     useForecast = false,
   ) {
     const ward = await this.prisma.ward.findFirst({ where: { id: wardId, hospitalId: actor.hospitalId } });
-    if (!ward) throw new NotFoundException('ไม่พบ Ward ที่ระบุ');
+    if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วยที่ระบุ');
 
     const [staff, shiftTypes, rules, approvedLeaves] = await Promise.all([
       this.prisma.user.findMany({

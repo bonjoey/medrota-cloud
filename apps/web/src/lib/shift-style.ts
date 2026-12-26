@@ -31,6 +31,9 @@ export const SHIFT_STYLE: Record<ShiftKind, CellStyle> = {
 export const OFF_STYLE: CellStyle = { label: 'วันหยุด', letter: '', bg: '#FFD9D9', bar: '#FF0606', text: '#B91C1C', chart: '#DC2626' };
 export const LEAVE_STYLE: CellStyle = { label: 'ลา', letter: 'ลา', bg: '#E5E7EB', bar: '#6B7280', text: '#374151', chart: '#6B7280' };
 
+/** ตัวอักษรของเวรที่เป็น OT ใช้สีเดียวกันทุกประเภทเวร */
+export const OVERTIME_TEXT = '#0000FF';
+
 export const styleOfShift = (s: Pick<ShiftType, 'startTime'>) => SHIFT_STYLE[shiftKindOf(s.startTime)];
 export const formatShiftTime = (s: Pick<ShiftType, 'startTime' | 'endTime'>) => `${s.startTime} น. - ${s.endTime} น.`;
 /** เช้า บ่าย ดึก แล้วตามเวลาเริ่มภายในกลุ่ม */

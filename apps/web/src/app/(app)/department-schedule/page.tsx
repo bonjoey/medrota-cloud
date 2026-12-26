@@ -37,6 +37,10 @@ export default function DepartmentSchedulePage() {
     };
   }, [month, year]);
 
+  const overtimeCells = useMemo(
+    () => new Set(data?.assignments.filter((a) => a.isOvertime).map((a) => `${a.userId}_${a.date.slice(0, 10)}`)),
+    [data],
+  );
   const { people, cells, shiftTypes } = useMemo(() => {
     const persons = new Map<string, RosterPerson>();
     const map = new Map<string, ShiftType>();
@@ -96,7 +100,7 @@ export default function DepartmentSchedulePage() {
             view={view}
             shiftFilter={shiftFilter}
             emptyLabel="ไม่มีเวรในเดือนนี้"
-            cellOf={(id, date) => ({ shift: cells.get(`${id}_${date}`), off: true })}
+            cellOf={(id, date) => ({ shift: cells.get(`${id}_${date}`), off: true, overtime: overtimeCells.has(`${id}_${date}`) })}
             onCellClick={(person, date, anchor) => cells.has(`${person.id}_${date}`) && setOpen({ person, date, anchor })}
           />
           <div className="mt-4">
@@ -106,7 +110,7 @@ export default function DepartmentSchedulePage() {
       )}
       {open && openShift && (
         <Popover key={`${open.person.id}${open.date}`} anchor={open.anchor} label="รายละเอียดเวร" onClose={close}>
-          <ShiftCard person={open.person} date={open.date} shift={openShift} onClose={close} />
+          <ShiftCard person={open.person} date={open.date} shift={openShift} overtime={overtimeCells.has(`${open.person.id}_${open.date}`)} onClose={close} />
         </Popover>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { resolveSigners } from './report-signers';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Workbook } from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,12 +15,15 @@ interface ActorContext {
   wardId?: string | null;
 }
 
+const OVERTIME_BLUE = '#0000FF';
+
 interface ReportRow {
   employeeCode: string;
   fullName: string;
   positionLevel: PositionLevel;
-  byDate: Record<string, string>; // "YYYY-MM-DD" -> shiftTypeCode
+  byDate: Record<string, string>; // "YYYY-MM-DD" -> ชื่อเวร
   kindByDate: Record<string, ShiftKind>;
+  overtimeDates: Set<string>;
   totalShifts: number;
   totalHours: number;
 }
@@ -56,7 +60,7 @@ export class ReportsService {
     });
     if (!schedule) throw new NotFoundException('ไม่พบตารางเวร');
     if (actor.role === 'HEAD_NURSE' && schedule.wardId !== actor.wardId) {
-      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงตารางเวรของ Ward อื่น');
+      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงตารางเวรของหอผู้ป่วยอื่น');
     }
 
     const assignments = await this.prisma.scheduleAssignment.findMany({
@@ -84,13 +88,15 @@ export class ReportsService {
           positionLevel: a.user.positionLevel,
           byDate: {},
           kindByDate: {},
+          overtimeDates: new Set(),
           totalShifts: 0,
           totalHours: 0,
         });
       }
       const row = rowsByUser.get(key)!;
       const dateKey = a.date.toISOString().slice(0, 10);
-      row.byDate[dateKey] = a.shiftType.code;
+      row.byDate[dateKey] = a.isOvertime ? `${a.shiftType.name} OT` : a.shiftType.name;
+      if (a.isOvertime) row.overtimeDates.add(dateKey);
       row.kindByDate[dateKey] = shiftKindOf(a.shiftType.startTime);
       row.totalShifts += 1;
       row.totalHours += computeShiftHours(a.shiftType.startTime, a.shiftType.endTime, a.shiftType.crossesMidnight);
@@ -121,11 +127,17 @@ export class ReportsService {
       ]);
     }
 
+    rows.forEach((row, i) =>
+      dateKeys.forEach((d, c) => {
+        if (row.overtimeDates.has(d)) sheet.getCell(i + 2, c + 3).font = { bold: true, color: { argb: 'FF0000FF' } };
+      }),
+    );
+
     sheet.columns.forEach((col, idx) => {
-      col.width = idx < 2 ? 20 : 6;
+      col.width = idx < 2 ? 20 : 11;
     });
 
-    const title = `ตารางเวร Ward ${schedule.ward.name} เดือน ${THAI_MONTHS[schedule.month - 1]} ${schedule.year + 543}`;
+    const title = `ตารางเวร ${schedule.ward.name} เดือน ${THAI_MONTHS[schedule.month - 1]} ${schedule.year + 543}`;
     sheet.insertRow(1, [title]);
     sheet.mergeCells(1, 1, 1, header.length);
     sheet.getRow(1).font = { bold: true, size: 14 };
@@ -164,7 +176,12 @@ export class ReportsService {
         String(i + 1),
         row.positionLevel,
         row.fullName,
-        ...dateKeys.map((d) => (row.kindByDate[d] ? SHIFT_LETTERS[row.kindByDate[d]] : 'O')),
+        ...dateKeys.map((d) => {
+          if (!row.kindByDate[d]) return 'O';
+          const letter = SHIFT_LETTERS[row.kindByDate[d]];
+          // ใส่ * คู่กับสี เพราะรายงานมักพิมพ์ขาวดำ
+          return row.overtimeDates.has(d) ? { text: `${letter}*`, color: OVERTIME_BLUE } : letter;
+        }),
         String(dateKeys.length - row.totalShifts),
         ...SHIFT_KINDS.map((k) => String(countKind(row, k))),
         otHours.has(row.employeeCode) ? String(otHours.get(row.employeeCode)) : '-',
@@ -179,8 +196,8 @@ export class ReportsService {
         '',
       ]),
     );
-    pdf.line('ช = เช้า   บ = บ่าย   ด = ดึก   O = วันหยุด   OT เป็น - หมายถึงยังไม่ได้คำนวณ OT ของเดือนนี้', { size: 8, align: 'left' });
-    pdf.signatures(['หัวหน้าหอผู้ป่วย', 'หัวหน้ากลุ่มงาน', 'หัวหน้าพยาบาล']);
+    pdf.line('ช = เช้า   บ = บ่าย   ด = ดึก   O = วันหยุด   ตัวอักษรสีน้ำเงินมี * = เวร OT   OT เป็น - หมายถึงยังไม่ได้คำนวณ OT ของเดือนนี้', { size: 8, align: 'left' });
+    pdf.signatures(resolveSigners(schedule.ward.hospital.reportSigners, schedule.ward.reportSigners));
     return pdf.finish();
   }
 
@@ -252,7 +269,7 @@ export class ReportsService {
       ],
     );
     pdf.line('ช่องรายวันเป็นจำนวนชั่วโมง OT  จำนวนเงินคิดตามตัวคูณของแต่ละเวร และไม่รวมรายการปรับปรุงย้อนหลัง', { size: 8, align: 'left' });
-    pdf.signatures(['ผู้จัดทำ', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าพยาบาล', 'เจ้าหน้าที่การเงิน']);
+    pdf.signatures(['ผู้จัดทำ', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าพยาบาล', 'เจ้าหน้าที่การเงิน'].map((position) => ({ position })));
     return pdf.finish();
   }
 
@@ -300,7 +317,7 @@ export class ReportsService {
     for (const s of swaps) {
       byStatus[s.status] = (byStatus[s.status] ?? 0) + 1;
 
-      const wardName = s.requester.primaryWard?.name ?? 'ไม่ระบุ Ward';
+      const wardName = s.requester.primaryWard?.name ?? 'ไม่ระบุหอผู้ป่วย';
       byWard.set(wardName, (byWard.get(wardName) ?? 0) + 1);
 
       for (const person of [s.requester, s.counterparty]) {
@@ -351,7 +368,7 @@ export class ReportsService {
     for (const l of leaves) {
       byType[l.leaveType] = (byType[l.leaveType] ?? 0) + 1;
       byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
-      byWard.set(l.user.primaryWard?.name ?? 'ไม่ระบุ Ward', (byWard.get(l.user.primaryWard?.name ?? 'ไม่ระบุ Ward') ?? 0) + 1);
+      byWard.set(l.user.primaryWard?.name ?? 'ไม่ระบุหอผู้ป่วย', (byWard.get(l.user.primaryWard?.name ?? 'ไม่ระบุหอผู้ป่วย') ?? 0) + 1);
       byMonth[l.startDate.getMonth()] += 1;
     }
 

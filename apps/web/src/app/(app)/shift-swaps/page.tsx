@@ -11,11 +11,12 @@ import {
   type MyScheduleResponse,
   type ShiftSwapRequestRecord,
 } from '@/lib/api-client';
+import { formatDay } from '@/lib/overtime-format';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING_COUNTERPARTY: 'รอคู่สลับตอบรับ',
-  PENDING_ADMIN_APPROVAL: 'รอ Admin อนุมัติ',
+  PENDING_ADMIN_APPROVAL: 'รอหัวหน้าอนุมัติ',
   APPROVED: 'แลกเวรสำเร็จ',
   REJECTED: 'ถูกปฏิเสธ',
   CANCELLED: 'ยกเลิกแล้ว',
@@ -87,7 +88,7 @@ export default function ShiftSwapsPage() {
     <div>
       <PageHeader
         title="แลกเวร"
-        description="เสนอแลกเวรกับเพื่อนร่วมงาน — ต้องได้รับการตอบรับและอนุมัติจาก Admin ก่อนมีผลจริง"
+        description="เสนอแลกเวรกับเพื่อนร่วมงาน — ต้องได้รับการตอบรับและอนุมัติจากหัวหน้าก่อนมีผลจริง"
         actions={<Button onClick={() => setShowForm(true)}>เสนอแลกเวรใหม่</Button>}
       />
 
@@ -132,7 +133,7 @@ export default function ShiftSwapsPage() {
 
           {canApprove && (
             <section>
-              <h2 className="mb-2 text-sm font-semibold text-gray-600">รอ Admin อนุมัติ ({pendingAdmin.length})</h2>
+              <h2 className="mb-2 text-sm font-semibold text-gray-600">รอหัวหน้าอนุมัติ ({pendingAdmin.length})</h2>
               {pendingAdmin.length === 0 ? (
                 <EmptyState label="ไม่มีคำขอแลกเวรรออนุมัติ" />
               ) : (
@@ -235,6 +236,17 @@ function SwapCard({
           <p className="text-sm font-medium">
             {swap.requester.fullName} ↔ {swap.counterparty.fullName}
           </p>
+          <ul className="mt-1 space-y-0.5 text-sm">
+            {([[swap.requester, swap.shifts?.requester], [swap.counterparty, swap.shifts?.counterparty]] as const).map(
+              ([who, s]) =>
+                s && (
+                  <li key={who.id}>
+                    {who.fullName} ให้{s.shiftName}
+                    {s.isOvertime && ' (OT)'} <span className="font-medium">{formatDay(s.date)}</span>
+                  </li>
+                ),
+            )}
+          </ul>
           {violations.length > 0 && (
             <p className="mt-1 text-xs text-risk-critical">
               ⚠ ตรวจพบความขัดแย้งกับกฎระเบียบ {violations.length} รายการ: {violations[0].message}
@@ -314,7 +326,8 @@ function CreateSwapModal({ onClose, onCreated }: { onClose: () => void; onCreate
               <option value="">เลือกเวร...</option>
               {(mySchedule?.assignments ?? []).map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.date.slice(0, 10)} · {a.shiftType.code} {a.shiftType.name}
+                  {formatDay(a.date)} · {a.shiftType.name}
+                  {a.isOvertime && ' (OT)'}
                 </option>
               ))}
             </select>
@@ -324,7 +337,8 @@ function CreateSwapModal({ onClose, onCreated }: { onClose: () => void; onCreate
               <option value="">เลือกเวร...</option>
               {counterpartyOptions.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.date.slice(0, 10)} · {a.shiftType.code} · {a.user.fullName}
+                  {formatDay(a.date)} · {a.shiftType.name}
+                  {a.isOvertime && ' (OT)'} · {a.user.fullName}
                 </option>
               ))}
             </select>

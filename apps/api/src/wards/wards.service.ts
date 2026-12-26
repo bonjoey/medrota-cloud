@@ -26,6 +26,7 @@ export class WardsService {
         wardType: dto.wardType,
         departmentId: dto.departmentId,
         building: dto.building,
+        reportSigners: dto.reportSigners as object[] | undefined,
       },
     });
 
@@ -55,7 +56,7 @@ export class WardsService {
       where: { id, hospitalId: actor.hospitalId },
       include: { department: true },
     });
-    if (!ward) throw new NotFoundException('ไม่พบ Ward');
+    if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วย');
     return ward;
   }
 
@@ -69,6 +70,7 @@ export class WardsService {
         wardType: dto.wardType,
         departmentId: dto.departmentId,
         building: dto.building,
+        reportSigners: dto.reportSigners as object[] | undefined,
       },
     });
 
@@ -94,7 +96,7 @@ export class WardsService {
       this.prisma.schedule.count({ where: { wardId: id } }),
     ]);
     if (staffCount > 0 || scheduleCount > 0) {
-      throw new ConflictException('ไม่สามารถลบ Ward ที่ยังมีบุคลากรหรือตารางเวรอยู่ได้');
+      throw new ConflictException('ไม่สามารถลบหอผู้ป่วยที่ยังมีบุคลากรหรือตารางเวรอยู่ได้');
     }
 
     await this.prisma.ward.delete({ where: { id } });

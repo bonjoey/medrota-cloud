@@ -148,6 +148,44 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
   const nurse = byCode.get('MED1-02')!;
   const surgeryNurse = await tx.user.findUniqueOrThrow({ where: { employeeCode: 'SURG-02' } });
 
+  // ผู้ลงนามในรายงานตารางเวร (ชื่อสมมติ)
+  const expert = 'พยาบาลวิชาชีพชำนาญการพิเศษ';
+  await tx.hospital.update({
+    where: { id: hospitalId },
+    data: {
+      reportSigners: [
+        {},
+        {},
+        { name: 'นางสาวตัวอย่าง หัวหน้าพยาบาล', title: expert, position: 'รักษาการในตำแหน่งหัวหน้าพยาบาล' },
+        { name: 'นางสาวตัวอย่าง การเงิน', position: 'เจ้าพนักงานการเงินและบัญชีปฏิบัติงาน' },
+      ],
+    },
+  });
+  await tx.ward.update({
+    where: { id: med1 },
+    data: {
+      reportSigners: [
+        { name: 'นางสาวสมหญิง ใจดี', title: expert, position: 'หัวหน้าหอผู้ป่วยอายุรกรรม 1' },
+        { name: 'นางสาวตัวอย่าง หัวหน้ากลุ่มงาน', title: expert, position: 'หัวหน้ากลุ่มงานการพยาบาลผู้ป่วยอายุรกรรม' },
+      ],
+    },
+  });
+
+  // เวร OT: เดือนถัดไปครบ 3 ประเภทเวรให้เห็นตัวอักษรสีน้ำเงิน และเดือนก่อน 1 เวรให้เห็นผลคำนวณ
+  const overtimeNurse = byCode.get('MED1-10')!;
+  for (const code of ['MORNING', 'AFTERNOON', 'NIGHT']) {
+    const target = med1Roster.find((s) => s.userId === overtimeNurse.id && s.code === code);
+    if (target) {
+      await tx.scheduleAssignment.update({ where: { userId_date: { userId: overtimeNurse.id, date: dateFromKey(target.date) } }, data: { isOvertime: true } });
+    }
+  }
+  const lastMonth = new Date(Date.UTC(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 2, 1));
+  const worked = await tx.scheduleAssignment.findFirstOrThrow({
+    where: { userId: overtimeNurse.id, shiftType: { code: 'AFTERNOON' }, schedule: { year: lastMonth.getUTCFullYear(), month: lastMonth.getUTCMonth() + 1 } },
+    orderBy: { date: 'asc' },
+  });
+  await tx.scheduleAssignment.update({ where: { id: worked.id }, data: { isOvertime: true } });
+
   // คำขอลา -------------------------------------------------------------------
   const leave = (userId: string, leaveType: LeaveType, from: Date, to: Date, reason: string, status: LeaveStatus, extra: Partial<Prisma.LeaveRequestUncheckedCreateInput> = {}) =>
     tx.leaveRequest.create({

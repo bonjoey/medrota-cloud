@@ -1,4 +1,4 @@
-"""ชุดทดสอบ UAT อัตโนมัติ กดผ่านหน้าจอจริงตามรายการทดสอบ 58 ข้อ (ดู docs/uat-data.md)
+"""ชุดทดสอบ UAT อัตโนมัติ กดผ่านหน้าจอจริงตามรายการทดสอบ 61 ข้อ (ดู docs/uat-data.md)
 
 ต้องเริ่มจากฐานข้อมูลใหม่ที่รัน seed-uat แล้ว เพราะการทดสอบอนุมัติและแก้ไขข้อมูลจริงในระบบ
 ห้ามรันกับระบบที่มีข้อมูลจริง
@@ -103,7 +103,7 @@ def modal(g):
 
 
 def btn(scope, name, exact=True):
-    return scope.get_by_role('button', name=name, exact=exact)
+    return scope.get_by_role('button', name=name, exact=exact and isinstance(name, str))
 
 
 def set_period(g, month, year_be):
@@ -340,15 +340,12 @@ def _(t):
     g.wait_for_timeout(800)
     now = 'โรงพยาบาลทดสอบ' in g.locator('header').inner_text()
     t.shot()
-    g.reload()
-    g.wait_for_load_state('networkidle')
-    after = 'โรงพยาบาลทดสอบ' in g.locator('header').inner_text()
     f = field(g, 'ชื่อโรงพยาบาล')
     f.fill(old)
     g.locator('main button[type=submit]').click()
     g.locator('main .bg-green-50').wait_for()
-    assert after, 'ชื่อที่มุมขวาบนไม่เปลี่ยน'
-    return 'ชื่อเปลี่ยนทันที' if now else 'บันทึกได้ แต่ชื่อมุมขวาบนเปลี่ยนหลังโหลดหน้าใหม่'
+    assert now, 'ชื่อที่มุมขวาบนไม่เปลี่ยนทันทีหลังบันทึก'
+    return 'ชื่อที่มุมขวาบนเปลี่ยนทันทีหลังบันทึก'
 
 
 @test(13, A)
@@ -427,10 +424,12 @@ def _(t):
     item = g.locator('main ul.space-y-2 > li')
     item.first.wait_for()
     t.shot(item.first)
-    txt = item.first.inner_text()
+    logs = [x.replace('\n', ' ') for x in item.all_inner_texts()]
     who = names(t)['UAT-ADMIN']
-    assert who in txt, f'ประวัติแสดงแค่เวลาและรหัสประเภท ไม่บอกว่าใครแก้ และแก้เวรของใครวันไหน เช่น "{txt}"'
-    return txt
+    assert all(who in x for x in logs), logs
+    assert any('ธิดา มั่นคง วันที่ 13 ม.ค.: เวรดึก → ไม่มีเวร' in x for x in logs), logs
+    assert any('รอตรวจทาน → ร่าง' in x for x in logs), logs
+    return ' / '.join(logs[:3])
 
 
 @test(19, A)
@@ -571,7 +570,9 @@ def _(t):
     warned = g.get_by_text('ยังไม่ได้กำหนดจำนวนคน').count()
     t.shot()
     btn(g, 'ใช้ผลเสนอนี้').click()
-    btn(g, 'ใช้ผลเสนอนี้').wait_for(state='detached')
+    # ปุ่มเปลี่ยนเป็น "กำลังบันทึก..." ก่อน ต้องรอจนกรอบผลเสนอหายไปจึงถือว่าบันทึกเสร็จ
+    g.get_by_text('ผลเสนอของ AI').wait_for(state='detached')
+    g.locator('tbody td button').first.wait_for()
     g.wait_for_load_state('networkidle')
     v = check_rules(g)
     c = shifts_only(grid(g))
@@ -650,7 +651,8 @@ def _(t):
     g.wait_for_timeout(600)
     card = swap_card(g, nm['MED1-08'], nm[N])
     t.shot(card)
-    assert 'รอ Admin อนุมัติ' in card.inner_text(), card.inner_text()
+    assert 'รอหัวหน้าอนุมัติ' in card.inner_text(), card.inner_text()
+    assert len(re.findall(r'ให้เวร\S+(?: \(OT\))? \d+ ม.ค.', card.inner_text())) == 2, card.inner_text()
     return card.inner_text().replace('\n', ' · ')
 
 
@@ -662,6 +664,7 @@ def _(t):
     t.open('/shift-swaps')
     card = swap_card(g, nm[N], nm['MED1-09'])
     t.shot(card)
+    said = card.inner_text()
     btn(card, 'อนุมัติ').click()
     card.wait_for(state='detached')
     open_schedule(t, MED1)
@@ -669,8 +672,10 @@ def _(t):
     t.shot()
     diff = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
     who = {n for n, _d in diff}
+    shown = {(n, int(d)) for n, d in re.findall(r'(\S+ \S+) ให้เวร\S+(?: \(OT\))? (\d+) ม.ค.', said)}
     state['med1'] = after
     assert diff and who == {nm[N], nm['MED1-09']}, diff
+    assert shown and shown <= diff, (said, diff)
     t.login(N)
     g = t.open('/shift-swaps')
     card = swap_card(g, nm[N], nm['MED1-09'])
@@ -715,6 +720,8 @@ def ask_leave(g, start, end):
 @test(33, 'UAT-LEAVE')
 def _(t):
     g = t.open('/leaves')
+    left = g.get_by_label('วันลาคงเหลือของฉัน').inner_text()
+    assert re.search(r'ลาพักผ่อนคงเหลือ\s+1 วัน', left), left
     msg = ask_leave(g, '2027-01-25', '2027-01-27').locator('.bg-red-50')
     msg.wait_for()
     t.shot()
@@ -742,7 +749,7 @@ def _(t):
 
 
 def leave_card(g, name, day):
-    return g.locator('main div.rounded-\\[10px\\]').filter(has_text=name).filter(has_text=f'2027-01-{day}').first
+    return g.locator('main div.rounded-\\[10px\\]').filter(has_text=name).filter(has_text=f'{day} ม.ค.').first
 
 
 def wait_replacement(t, card):
@@ -808,8 +815,10 @@ def _(t):
     g = t.open('/leaves')
     card = leave_card(g, names(t)['MED1-03'], 15)
     t.shot(card)
+    left = g.get_by_label('วันลาคงเหลือของฉัน').inner_text().replace('\n', ' ')
     assert 'อนุมัติแล้ว' in card.inner_text(), card.inner_text()
-    return card.inner_text().replace('\n', ' · ')
+    assert re.search(r'ลาพักผ่อนคงเหลือ\s+9 วัน', left), left
+    return card.inner_text().replace('\n', ' · ') + ' · ' + left
 
 
 @test(40)
@@ -1093,10 +1102,11 @@ def _(t):
     body = g.locator('main').inner_text()
     others = [n for c, n in nm.items() if c.startswith(('MED2-', 'ICU-', 'SURG-', 'ER-')) and n in body]
     team = g.locator('main li.grid').filter(has_text=nm[N]).inner_text().split()
-    card = re.search(r'เสี่ยงที่สุดวันที่ .*?\)', body)
+    card = re.search(r'คะแนนสูงสุดของเดือนคือ 73 .*', body)
+    assert card, 'การ์ดเตือนไม่อธิบายว่าทำไมคะแนนไม่ตรงกับคะแนนสูงสุด'
     t.shot(g.get_by_text('ทั้งทีม'))
     assert team[-1] == '73' and not others, (others, team)
-    return f'{nm[N]} คะแนนสูงสุดของเดือน 73 และไม่เห็นคนของหออื่น หมายเหตุ: การ์ดเตือนเขียนว่า "{card[0]}" เพราะยึดวันที่ระดับความเสี่ยงสูงกว่า ผู้ใช้อาจสงสัยว่าทำไมสองตัวเลขไม่ตรงกัน'
+    return f'{nm[N]} คะแนนสูงสุดของเดือน 73 และไม่เห็นคนของหออื่น การ์ดเตือนอธิบายว่า "{card[0]}"'
 
 
 @test(54, N)
@@ -1192,6 +1202,92 @@ def _(t):
     t.shot()
     assert max(wide.values()) <= 0, wide
     return 'ทั้ง 2 หน้าไม่ล้นจอกว้าง 390 พิกเซล'
+
+
+# ---------- เวร OT ----------
+BLUE = 'rgb(0, 0, 255)'
+
+
+def cell(g, name, day):
+    return g.locator(f'tbody td button[aria-label^="{name} วันที่ {day} "]')
+
+
+def letter(g, name, day):
+    return cell(g, name, day).locator('span').first.evaluate('e => [e.innerText.trim(), getComputedStyle(e).color]')
+
+
+@test(59, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    c = shifts_only(grid(g))
+    name = next(n for (n, d), s in c.items() if s == 'เวรบ่าย' and d == 5)
+    before = letter(g, name, 5)
+    cell(g, name, 5).click()
+    g.get_by_label('แก้ไขเวรนี้').click()
+    ed = g.locator('[aria-label="กำหนดเวร"]')
+    ed.get_by_label('OT', exact=True).check()
+    t.shot()
+    btn(ed, 'บันทึก 1 วัน').click()
+    ed.wait_for(state='detached')
+    g.wait_for_load_state('networkidle')
+    after = letter(g, name, 5)
+    t.shot(cell(g, name, 5))
+    g.reload()
+    cell(g, name, 5).wait_for()
+    saved = letter(g, name, 5)
+    btn(g, 'ดูประวัติการแก้ไข').click()
+    log = g.locator('main ul.space-y-2 > li').first
+    log.wait_for()
+    t.shot(log)
+    assert before[1] != BLUE and after == saved == ['บ', BLUE], (before, after, saved)
+    assert 'เวรบ่าย → เวรบ่าย (OT)' in log.inner_text(), log.inner_text()
+    open_schedule(t, MED1)
+    nm = names(t)['MED1-10']
+    blue = {letter(g, n, d)[0] for (n, d) in shifts_only(grid(g)) if n == nm and letter(g, n, d)[1] == BLUE}
+    t.shot(cell(g, nm, 1))
+    assert blue == {'ช', 'บ', 'ด'}, blue
+    return f'ติ๊ก OT ให้ {name} วันที่ 5 แล้วตัวอักษร บ เป็นสีน้ำเงิน ยังอยู่หลังโหลดใหม่ และอยู่ในประวัติ / อายุรกรรม 1 เห็น ช บ ด สีน้ำเงินครบ'
+
+
+@test(60, A)
+def _(t):
+    g = ot(t)
+    btn(g.locator('tbody tr').filter(has_text='MED1-10'), re.compile('ดู|ตรวจ')).click()
+    d = g.locator('[aria-label="ตรวจ OT รายบุคคล"]')
+    row = d.locator('tbody tr').filter(has_text='(OT)').first
+    row.wait_for()
+    t.shot(row)
+    x = [c.strip() for c in row.locator('td').all_inner_texts()]
+    assert float(x[4]) >= 8, x
+    return ' · '.join(c.replace('\n', ' ') for c in x if c)
+
+
+# ---------- ผู้ลงนามในรายงาน ----------
+@test(61, A)
+def _(t):
+    g = t.open('/wards')
+    btn(g.locator('tbody tr').filter(has_text=MED2), 'แก้ไข').click()
+    m = modal(g)
+    one = m.get_by_role('group', name='ผู้ลงนามที่ 1')
+    one.get_by_label('ชื่อ-สกุล').fill('นางสาวทดสอบ ลงนาม')
+    one.get_by_label('ตำแหน่งวิชาชีพ').fill('พยาบาลวิชาชีพชำนาญการ')
+    one.get_by_label('ตำแหน่งที่ลงนาม').fill('หัวหน้าหอผู้ป่วยอายุรกรรม 2')
+    t.shot(one)
+    btn(m, 'บันทึก').click()
+    m.wait_for(state='detached')
+    said = {}
+    for ward, words in ((MED1, ['หัวหน้าหอผู้ป่วยอายุรกรรม 1', 'หัวหน้ากลุ่มงานการพยาบาลผู้ป่วยอายุรกรรม', 'รักษาการในตำแหน่งหัวหน้าพยาบาล', 'เจ้าพนักงานการเงินและบัญชีปฏิบัติงาน']),
+                        (MED2, ['นางสาวทดสอบ ลงนาม', 'หัวหน้าหอผู้ป่วยอายุรกรรม 2', 'รักษาการในตำแหน่งหัวหน้าพยาบาล', 'เจ้าพนักงานการเงินและบัญชีปฏิบัติงาน'])):
+        g = open_schedule(t, ward)
+        p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), f'signers-{ward[-1]}.pdf')
+        pdf_ok(t, p, ['ลงชื่อ'])
+        text = subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout
+        said[ward] = text.count('ลงชื่อ')
+        plain = lambda s: re.sub(r'\s|[\u0e31-\u0e33\u0e34-\u0e3a\u0e47-\u0e4e\uf700-\uf71a]', '', s)  # สระและวรรณยุกต์ใน PDF สลับลำดับได้
+        miss = [w for w in words if plain(w) not in plain(text)]
+        assert not miss, (ward, miss, text[-900:])
+    assert set(said.values()) == {4}, said
+    return 'รายงานมีผู้ลงนาม 4 ช่อง ช่อง 1–2 เปลี่ยนตามหอ ช่อง 3–4 ใช้ค่าจากตั้งค่าโรงพยาบาล'
 
 
 def main():

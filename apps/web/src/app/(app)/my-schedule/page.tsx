@@ -82,7 +82,10 @@ export default function MySchedulePage() {
                         {new Date(a.date).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' })}
                       </td>
                       <td className="px-4 py-3">
-                        <ShiftChip shift={a.shiftType}>{a.shiftType.name}</ShiftChip>
+                        <ShiftChip shift={a.shiftType} overtime={a.isOvertime}>
+                          {a.shiftType.name}
+                          {a.isOvertime && ' (OT)'}
+                        </ShiftChip>
                       </td>
                       <td className="px-4 py-3">
                         {a.shiftType.startTime} – {a.shiftType.endTime}

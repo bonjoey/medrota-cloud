@@ -78,7 +78,7 @@ export class DepartmentsService {
   async remove(id: string, actor: ActorContext) {
     const department = await this.findOne(id, actor);
     if (department.wards.length > 0) {
-      throw new ConflictException('ไม่สามารถลบแผนกที่ยังมี Ward อยู่ภายใต้ได้');
+      throw new ConflictException('ไม่สามารถลบแผนกที่ยังมีหอผู้ป่วยอยู่ภายใต้ได้');
     }
 
     await this.prisma.department.delete({ where: { id } });

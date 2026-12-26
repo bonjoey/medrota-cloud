@@ -120,7 +120,7 @@ export class LeavesService {
     });
     const dedupedRules = preferWardSpecificRules(rules);
 
-    const understaffedShifts: Array<{ date: string; shiftTypeCode: string; currentCount: number; minimumRequired: number }> = [];
+    const understaffedShifts: Array<{ date: string; shiftTypeCode: string; shiftName: string; currentCount: number; minimumRequired: number }> = [];
     const affectedShifts: Array<{ date: string; shiftTypeCode: string; scheduleId: string }> = [];
 
     for (const a of affected) {
@@ -140,6 +140,7 @@ export class LeavesService {
         understaffedShifts.push({
           date: a.date.toISOString().slice(0, 10),
           shiftTypeCode: a.shiftType.code,
+          shiftName: a.shiftType.name,
           currentCount: currentCount - 1,
           minimumRequired: minRequired,
         });
@@ -184,7 +185,7 @@ export class LeavesService {
       throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงคำขอลาของผู้อื่น');
     }
     if (actor.role === 'HEAD_NURSE' && leave.user.primaryWardId !== actor.wardId) {
-      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงคำขอลาของ Ward อื่น');
+      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงคำขอลาของหอผู้ป่วยอื่น');
     }
     return leave;
   }
@@ -210,6 +211,12 @@ export class LeavesService {
     if (actor.role === 'NURSE') return leaves.map((l) => ({ ...l, needsReplacement: false }));
     const open = await Promise.all(leaves.map((l) => (l.status === 'APPROVED' ? this.openShifts(l) : [])));
     return leaves.map((l, i) => ({ ...l, needsReplacement: open[i].length > 0 }));
+  }
+
+  /** สิทธิวันลาคงเหลือของตนเอง (หักเมื่ออนุมัติแล้ว) */
+  async balance(actor: CurrentUserPayload) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.userId } });
+    return { VACATION: u.annualLeaveBalance, SICK: u.sickLeaveBalance, PERSONAL: u.personalLeaveBalance };
   }
 
   async findOne(id: string, actor: CurrentUserPayload) {

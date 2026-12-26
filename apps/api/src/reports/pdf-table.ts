@@ -12,6 +12,9 @@ export interface PdfColumn {
   shaded?: boolean;
 }
 
+/** ข้อความในช่อง ระบุสีได้เมื่อสีมีความหมาย */
+export type PdfCell = string | { text: string; color: string };
+
 /** รายงาน A4 แนวนอนที่มีตารางเส้นตาราง ขึ้นหัวตารางใหม่ทุกหน้า */
 export class PdfReport {
   readonly doc = new PDFDocument({ layout: 'landscape', size: 'A4', margin: 24, bufferPages: true });
@@ -46,7 +49,7 @@ export class PdfReport {
     this.y = this.doc.y + gap;
   }
 
-  table(columns: PdfColumn[], rows: string[][], footer: string[][] = [], size = 7) {
+  table(columns: PdfColumn[], rows: PdfCell[][], footer: PdfCell[][] = [], size = 7) {
     const header = () => this.row(columns, columns.map((c) => c.label), size, true, '#E9F7F9');
     this.ensure(48);
     header();
@@ -57,16 +60,18 @@ export class PdfReport {
     this.y += 6;
   }
 
-  private row(columns: PdfColumn[], cells: string[], size: number, bold: boolean, fill?: string) {
+  private row(columns: PdfColumn[], cells: PdfCell[], size: number, bold: boolean, fill?: string) {
     const height = size * 2;
     let x = 24;
     columns.forEach((c, i) => {
       const background = fill ?? (c.shaded ? '#F3F4F6' : undefined);
       if (background) this.doc.rect(x, this.y, c.width, height).fill(background);
       this.doc.lineWidth(0.4).strokeColor(LINE).rect(x, this.y, c.width, height).stroke();
-      const font = this.doc.font(bold ? 'bold' : 'regular').fillColor('#111827');
+      const cell = cells[i] ?? '';
+      const colored = typeof cell !== 'string';
+      const font = this.doc.font(bold || colored ? 'bold' : 'regular').fillColor(colored ? cell.color : '#111827');
       const inner = c.width - 3;
-      let text = cells[i] ?? '';
+      let text = colored ? cell.text : cell;
       // ย่อตัวอักษรก่อน แล้วค่อยตัดท้าย เพื่อไม่ให้ชื่อยาวล้นไปทับช่องถัดไป
       let fontSize = size;
       while (fontSize > size - 1.5 && font.fontSize(fontSize).widthOfString(text) > inner) fontSize -= 0.5;
@@ -81,17 +86,25 @@ export class PdfReport {
     this.y += height;
   }
 
-  signatures(roles: string[]) {
-    this.ensure(64);
-    const w = this.width / roles.length;
+  signatures(signers: Array<{ name?: string; title?: string; position: string }>) {
+    this.ensure(80);
+    const w = this.width / signers.length;
     this.doc.font('regular').fontSize(8).fillColor('#111827');
-    roles.forEach((role, i) => {
-      const at = { width: w, align: 'center' as const, lineBreak: false };
-      this.doc.text('ลงชื่อ ........................................', 24 + i * w, this.y + 18, at);
-      this.doc.text('(........................................)', 24 + i * w, this.y + 32, at);
-      this.doc.text(role, 24 + i * w, this.y + 46, at);
+    signers.forEach((s, i) => {
+      const lines = [
+        'ลงชื่อ ................................................',
+        `(${s.name ?? '................................................'})`,
+        ...(s.title ? [s.title] : []),
+        s.position,
+      ];
+      lines.forEach((text, n) => {
+        // ตำแหน่งยาวให้ย่อตัวอักษร ไม่ให้ล้นไปช่องข้าง ๆ
+        let size = 8;
+        while (size > 6 && this.doc.fontSize(size).widthOfString(text) > w - 8) size -= 0.5;
+        this.doc.fontSize(size).text(text, 24 + i * w, this.y + 18 + n * 14, { width: w, align: 'center', lineBreak: false });
+      });
     });
-    this.y += 64;
+    this.y += 80;
   }
 
   async finish(): Promise<Buffer> {

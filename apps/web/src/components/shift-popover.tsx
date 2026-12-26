@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarIcon, ClockIcon, DocumentDuplicateIcon, PencilSquareIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import type { ShiftType } from '@/lib/api-client';
-import { OFF_STYLE, formatShiftTime, styleOfShift } from '@/lib/shift-style';
+import { OFF_STYLE, formatShiftTime, OVERTIME_TEXT, styleOfShift } from '@/lib/shift-style';
 import { dateKey, weekdayOf, type RosterPerson } from '@/components/roster-grid';
 import { Avatar } from '@/components/ui';
 
@@ -63,6 +63,7 @@ export function ShiftCard({
   position,
   date,
   shift,
+  overtime = false,
   wardName,
   onEdit,
   onDelete,
@@ -72,6 +73,7 @@ export function ShiftCard({
   position?: string;
   date: string;
   shift: ShiftType;
+  overtime?: boolean;
   wardName?: string;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -104,6 +106,7 @@ export function ShiftCard({
       </div>
       <p className="mt-3 text-base">
         {shift.name}
+        {overtime && <span className="font-bold" style={{ color: OVERTIME_TEXT }}> (OT)</span>}
         {wardName && <span className="text-ink-muted"> · {wardName}</span>}
       </p>
       <p className="mt-2 inline-block rounded-lg border px-3 py-1 text-sm font-medium" style={{ background: c.bg, borderColor: c.bar, color: c.text }}>
@@ -124,6 +127,7 @@ export function ShiftEditor({
   person,
   date,
   current,
+  currentOvertime = false,
   shiftTypes,
   occupied,
   onSave,
@@ -132,10 +136,11 @@ export function ShiftEditor({
   person: RosterPerson;
   date: string;
   current?: ShiftType;
+  currentOvertime?: boolean;
   shiftTypes: ShiftType[];
   /** วันที่คนนี้มีเวรอยู่แล้ว */
   occupied: Set<string>;
-  onSave: (dates: string[], shiftTypeId: string | null) => Promise<string | null>;
+  onSave: (dates: string[], shiftTypeId: string | null, isOvertime: boolean) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [year, month] = date.split('-').map(Number);
@@ -144,6 +149,7 @@ export function ShiftEditor({
   const [shiftId, setShiftId] = useState<string | null>(current?.id ?? shiftTypes[0]?.id ?? null);
   const [dates, setDates] = useState<Set<string>>(() => new Set([date]));
   const [repeat, setRepeat] = useState<Repeat>('none');
+  const [overtime, setOvertime] = useState(currentOvertime);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shift = shiftTypes.find((s) => s.id === shiftId);
@@ -165,7 +171,7 @@ export function ShiftEditor({
   async function save() {
     setSaving(true);
     setError(null);
-    const problem = await onSave([...dates].sort(), shiftId);
+    const problem = await onSave([...dates].sort(), shiftId, overtime && shiftId !== null);
     setSaving(false);
     if (problem) setError(problem);
     else onClose();
@@ -234,7 +240,8 @@ export function ShiftEditor({
       </div>
       <p className="mt-1 text-xs text-ink-muted">จุดใต้วันที่ = มีเวรอยู่แล้ว</p>
 
-      <label className="mt-2 flex items-center gap-2 text-sm">
+      <div className="mt-2 flex items-center justify-between gap-3">
+      <label className="flex items-center gap-2 text-sm">
         <DocumentDuplicateIcon className="h-5 w-5 text-ink-muted" />
         <span className="sr-only">ทำซ้ำ</span>
         <select
@@ -247,6 +254,18 @@ export function ShiftEditor({
           <option value="weekly">ทุกสัปดาห์ถึงสิ้นเดือน</option>
         </select>
       </label>
+      <label className={`flex items-center gap-2 text-base font-bold ${shiftId === null ? 'opacity-40' : ''}`} style={{ color: OVERTIME_TEXT }}>
+        <input
+          type="checkbox"
+          className="h-5 w-5"
+          checked={overtime && shiftId !== null}
+          disabled={shiftId === null}
+          onChange={(e) => setOvertime(e.target.checked)}
+        />
+        OT
+      </label>
+      </div>
+      {overtime && shiftId !== null && <p className="mt-1 text-xs text-ink-muted">ชั่วโมงที่ทำจริงทั้งเวรจะนับเป็น OT</p>}
 
       {replaced > 0 && <p className="mt-2 text-sm text-[#8A4B08]">จะแทนที่เวรเดิมอีก {replaced} วัน</p>}
       {error && <p className="mt-2 text-sm text-risk-critical">{error}</p>}

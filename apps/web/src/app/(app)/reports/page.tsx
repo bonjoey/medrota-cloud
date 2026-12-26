@@ -25,7 +25,7 @@ const LEAVE_TYPE_LABELS: Record<string, string> = {
 
 const SWAP_STATUS_LABELS: Record<string, string> = {
   PENDING_COUNTERPARTY: 'รอคู่สลับตอบรับ',
-  PENDING_ADMIN_APPROVAL: 'รอ Admin อนุมัติ',
+  PENDING_ADMIN_APPROVAL: 'รอหัวหน้าอนุมัติ',
   APPROVED: 'สำเร็จ',
   REJECTED: 'ถูกปฏิเสธ',
   CANCELLED: 'ยกเลิก',
@@ -139,7 +139,7 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-ink-muted">แยกตาม Ward</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตามหอผู้ป่วย</p>
                   <div className="space-y-1 text-sm">
                     {swapReport.byWard.map((w) => (
                       <div key={w.wardName} className="flex justify-between">
@@ -218,7 +218,7 @@ export default function ReportsPage() {
                   </div>
                 </Card>
                 <Card>
-                  <p className="mb-2 text-xs text-ink-muted">แยกตาม Ward</p>
+                  <p className="mb-2 text-xs text-ink-muted">แยกตามหอผู้ป่วย</p>
                   <div className="space-y-1 text-sm">
                     {leaveReport.byWard.map((w) => (
                       <div key={w.wardName} className="flex justify-between">

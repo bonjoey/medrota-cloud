@@ -2,7 +2,7 @@
 
 import { ChevronLeftIcon, ChevronRightIcon, CalendarDaysIcon } from '@heroicons/react/24/outline';
 import type { ShiftType } from '@/lib/api-client';
-import { LEAVE_STYLE, OFF_STYLE, formatShiftTime, styleOfShift } from '@/lib/shift-style';
+import { LEAVE_STYLE, OFF_STYLE, OVERTIME_TEXT, formatShiftTime, styleOfShift } from '@/lib/shift-style';
 import { THAI_MONTHS } from '@/lib/overtime-format';
 import { Avatar, FilterSelect, Segmented } from '@/components/ui';
 
@@ -20,6 +20,8 @@ export interface RosterCell {
   /** รหัสเวรที่ AI เสนอแต่ยังไม่บันทึก */
   proposed?: ShiftType;
   violation?: boolean;
+  /** เวร OT แสดงตัวอักษรสีน้ำเงิน */
+  overtime?: boolean;
 }
 
 const WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'];
@@ -197,7 +199,8 @@ export function RosterGrid({
                 const shift = cell.proposed ?? cell.shift;
                 const style = shift ? styleOfShift(shift) : cell.onLeave ? LEAVE_STYLE : cell.off ? OFF_STYLE : null;
                 const dimmed = shiftFilter !== '' && shift?.id !== shiftFilter;
-                const label = shift ? `${shift.name} ${formatShiftTime(shift)}` : cell.onLeave ? 'ลา (อนุมัติแล้ว)' : cell.off ? 'วันหยุด' : 'ยังไม่มีเวร';
+                const overtime = !!cell.overtime && !cell.proposed;
+                const label = shift ? `${shift.name}${overtime ? ' (OT)' : ''} ${formatShiftTime(shift)}` : cell.onLeave ? 'ลา (อนุมัติแล้ว)' : cell.off ? 'วันหยุด' : 'ยังไม่มีเวร';
                 return (
                   <td
                     key={d}
@@ -224,10 +227,10 @@ export function RosterGrid({
                     >
                       {style && (
                         <span
-                          className={`flex h-8 w-full items-center overflow-hidden text-sm font-medium ${view === 'week' ? 'justify-start px-2' : 'justify-center'} ${
+                          className={`flex h-8 w-full items-center overflow-hidden ${overtime ? 'text-base font-extrabold' : 'text-sm font-medium'} ${view === 'week' ? 'justify-start px-2' : 'justify-center'} ${
                             cell.proposed ? 'border-2 border-dashed' : 'border-l-[3px]'
                           } ${cell.violation ? 'ring-2 ring-inset ring-risk-critical' : ''} ${dimmed ? 'opacity-20' : ''}`}
-                          style={{ background: style.bg, borderColor: style === OFF_STYLE ? 'transparent' : style.bar, color: style.text }}
+                          style={{ background: style.bg, borderColor: style === OFF_STYLE ? 'transparent' : style.bar, color: overtime ? OVERTIME_TEXT : style.text }}
                         >
                           <span className="truncate">{view === 'week' ? (shift?.name ?? style.label) : style.letter}</span>
                         </span>
@@ -270,6 +273,12 @@ export function ShiftLegend({ shiftTypes, draggable = false, showLeave = true }:
           {c.label}
         </li>
       ))}
+      <li className="flex min-w-[80px] items-center gap-2 rounded border border-[#E0E0E0] px-2 py-1 text-base">
+        <span className="font-extrabold" style={{ color: OVERTIME_TEXT }}>
+          ช บ ด
+        </span>
+        เวร OT
+      </li>
     </ul>
   );
 }

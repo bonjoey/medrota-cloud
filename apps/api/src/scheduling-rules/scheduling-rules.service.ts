@@ -71,7 +71,7 @@ export class SchedulingRulesService {
       const ward = await this.prisma.ward.findFirst({
         where: { id: dto.wardId, hospitalId: actor.hospitalId },
       });
-      if (!ward) throw new NotFoundException('ไม่พบ Ward ที่ระบุ');
+      if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วยที่ระบุ');
     }
 
     const rule = await this.prisma.schedulingRule.create({

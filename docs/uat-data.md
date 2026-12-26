@@ -39,7 +39,7 @@ docker compose exec api node dist-demo/prisma/seed-uat.js
 
 ## ทดสอบอัตโนมัติ
 
-`tests/uat/run_uat.py` กดผ่านหน้าจอจริงตามรายการทดสอบ 58 ข้อ และเก็บภาพหน้าจอทุกข้อ ต้องเริ่มจากฐานข้อมูลที่เพิ่งรัน `seed-uat` และห้ามใช้กับระบบที่มีข้อมูลจริง
+`tests/uat/run_uat.py` กดผ่านหน้าจอจริงตามรายการทดสอบ 61 ข้อ และเก็บภาพหน้าจอทุกข้อ ต้องเริ่มจากฐานข้อมูลที่เพิ่งรัน `seed-uat` และห้ามใช้กับระบบที่มีข้อมูลจริง
 
 ```bash
 pip install playwright openpyxl && playwright install chromium

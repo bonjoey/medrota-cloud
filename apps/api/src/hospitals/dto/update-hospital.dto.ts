@@ -1,4 +1,6 @@
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ReportSignerDto } from '../../common/dto/report-signer.dto';
 
 /** FR-A05: จัดการข้อมูลโรงพยาบาลและนโยบายการขึ้นเวรระดับองค์กร */
 export class UpdateHospitalDto {
@@ -28,4 +30,11 @@ export class UpdateHospitalDto {
   @IsInt()
   @Min(0)
   maxHoursPerMonth?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => ReportSignerDto)
+  reportSigners?: ReportSignerDto[];
 }
