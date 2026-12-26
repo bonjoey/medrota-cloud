@@ -1,3 +1,4 @@
+import { fetchAdjacentAssignments } from '../schedules/adjacent-assignments';
 import { nameViolations } from '../common/utils/staff-names.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,7 +23,7 @@ import { dateKeyOf, thaiDay } from '../common/utils/zoned-time.util';
  * เดียวกันเท่านั้น (แลกข้ามเดือน/Ward ยังไม่รองรับ เพราะ PRD ไม่ได้ระบุ use case นี้ไว้)
  *
  * การสลับจริงใช้วิธี "ลบแล้วสร้างใหม่" ทั้งคู่ในทรานแซกชันเดียว แทนการ update ตรง ๆ
- * เพราะ @@unique([userId, date]) บน ScheduleAssignment จะ fail ชั่วขณะถ้าแลกเวรวันเดียวกัน
+ * เพราะ @@unique([userId, date, shiftTypeId]) บน ScheduleAssignment จะ fail ชั่วขณะถ้าแลกเวรวันเดียวกัน
  * (เช่น สลับประเภทเวรวันเดียวกัน) — ลบทั้งคู่ก่อนค่อยสร้างใหม่จึงไม่ชนกันเองไม่ว่าวันจะ
  * ตรงกันหรือไม่
  */
@@ -163,6 +164,7 @@ export class ShiftSwapsService {
         date: a.date.toISOString().slice(0, 10),
         shift_type_code: a.shiftType.code,
       })),
+      adjacent_assignments: await fetchAdjacentAssignments(this.prisma, assignments.map((a) => a.userId), schedule),
       shift_types: shiftTypes.map((s) => ({
         code: s.code,
         startTime: s.startTime,

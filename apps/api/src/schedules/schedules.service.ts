@@ -1,3 +1,4 @@
+import { fetchAdjacentAssignments } from './adjacent-assignments';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -194,55 +195,51 @@ export class SchedulesService {
     if (!user) throw new NotFoundException('ไม่พบบุคลากรที่ระบุ');
     if (!shiftType) throw new NotFoundException('ไม่พบประเภทเวรที่ระบุ');
 
-    // NO_DOUBLE_BOOKING (Hard Constraint — บังคับระดับ DB เดียวกับฝั่ง AI Solver)
-    const existing = await this.prisma.scheduleAssignment.findUnique({
-      where: { userId_date: { userId: dto.userId, date: assignmentDate } },
+    const sameDay = await this.prisma.scheduleAssignment.findMany({
+      where: { userId: dto.userId, date: assignmentDate },
+      include: { shiftType: true },
     });
-
-    if (existing && existing.scheduleId !== scheduleId) {
-      throw new ConflictException(
-        `${user.fullName} มีเวรมอบหมายในวันนี้อยู่แล้วในตารางเวรอื่น (1 คนขึ้นได้วันละ 1 เวร)`,
-      );
+    if (sameDay.some((a) => a.scheduleId !== scheduleId)) {
+      throw new ConflictException(`${user.fullName} มีเวรในวันนี้อยู่แล้วในตารางเวรอื่น`);
+    }
+    const existing = dto.assignmentId ? sameDay.find((a) => a.id === dto.assignmentId) : dto.add ? undefined : sameDay[0];
+    if (dto.assignmentId && !existing) throw new NotFoundException('ไม่พบช่องเวรที่ระบุ');
+    // ไม่ได้ระบุว่าแก้เวรไหนหรือเพิ่มเวร = กำหนดเวรของวันนั้นใหม่ เวรอื่นในวันเดียวกันจึงถูกแทนที่ด้วย
+    const replaced = dto.assignmentId || dto.add ? [] : sameDay.slice(1);
+    const kept = sameDay.filter((a) => a.id !== existing?.id && !replaced.includes(a));
+    if (kept.some((a) => a.shiftTypeId === dto.shiftTypeId)) {
+      throw new ConflictException(`${user.fullName} มี${shiftType.name}ในวันนี้อยู่แล้ว`);
     }
 
-    let assignment;
-    if (existing) {
-      const before = existing;
-      assignment = await this.prisma.scheduleAssignment.update({
-        where: { id: existing.id },
-        data: { shiftTypeId: dto.shiftTypeId, isManualOverride: true, isOvertime: dto.isOvertime ?? existing.isOvertime },
-        include: { shiftType: true, user: { select: { fullName: true, employeeCode: true } } },
-      });
-      await this.prisma.scheduleChangeLog.create({
-        data: {
-          scheduleId,
-          changedById: actor.userId,
-          changeType: 'MANUAL_EDIT',
-          beforeJson: before as object,
-          afterJson: assignment as object,
-        },
-      });
-    } else {
-      assignment = await this.prisma.scheduleAssignment.create({
-        data: {
-          scheduleId,
-          userId: dto.userId,
-          shiftTypeId: dto.shiftTypeId,
-          date: assignmentDate,
-          isManualOverride: true,
-          isOvertime: dto.isOvertime ?? false,
-        },
-        include: { shiftType: true, user: { select: { fullName: true, employeeCode: true } } },
-      });
-      await this.prisma.scheduleChangeLog.create({
-        data: {
-          scheduleId,
-          changedById: actor.userId,
-          changeType: 'MANUAL_EDIT',
-          afterJson: assignment as object,
-        },
-      });
-    }
+    const log = (beforeJson: object | undefined, afterJson: object | undefined) => ({
+      data: { scheduleId, changedById: actor.userId, changeType: 'MANUAL_EDIT' as const, beforeJson, afterJson },
+    });
+    const include = { shiftType: true, user: { select: { fullName: true, employeeCode: true } } } as const;
+    const assignment = await this.prisma.$transaction(async (tx) => {
+      for (const a of replaced) {
+        await tx.scheduleAssignment.delete({ where: { id: a.id } });
+        await tx.scheduleChangeLog.create(log(a, undefined));
+      }
+      const saved = existing
+        ? await tx.scheduleAssignment.update({
+            where: { id: existing.id },
+            data: { shiftTypeId: dto.shiftTypeId, isManualOverride: true, isOvertime: dto.isOvertime ?? existing.isOvertime },
+            include,
+          })
+        : await tx.scheduleAssignment.create({
+            data: {
+              scheduleId,
+              userId: dto.userId,
+              shiftTypeId: dto.shiftTypeId,
+              date: assignmentDate,
+              isManualOverride: true,
+              isOvertime: dto.isOvertime ?? false,
+            },
+            include,
+          });
+      await tx.scheduleChangeLog.create(log(existing, saved));
+      return saved;
+    });
 
     return assignment;
   }
@@ -318,6 +315,7 @@ export class SchedulesService {
         date: a.date.toISOString().slice(0, 10),
         shift_type_code: a.shiftType.code,
       })),
+      adjacent_assignments: await fetchAdjacentAssignments(this.prisma, assignments.map((a) => a.userId), schedule),
       shift_types: shiftTypes.map((s) => ({
         code: s.code,
         startTime: s.startTime,

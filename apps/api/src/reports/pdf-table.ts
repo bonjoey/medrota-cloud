@@ -12,9 +12,6 @@ export interface PdfColumn {
   shaded?: boolean;
 }
 
-/** ข้อความในช่อง ระบุสีได้เมื่อสีมีความหมาย */
-export type PdfCell = string | { text: string; color: string };
-
 /** รายงาน A4 แนวนอนที่มีตารางเส้นตาราง ขึ้นหัวตารางใหม่ทุกหน้า */
 export class PdfReport {
   readonly doc = new PDFDocument({ layout: 'landscape', size: 'A4', margin: 24, bufferPages: true });
@@ -49,7 +46,7 @@ export class PdfReport {
     this.y = this.doc.y + gap;
   }
 
-  table(columns: PdfColumn[], rows: PdfCell[][], footer: PdfCell[][] = [], size = 7) {
+  table(columns: PdfColumn[], rows: string[][], footer: string[][] = [], size = 7) {
     const header = () => this.row(columns, columns.map((c) => c.label), size, true, '#E9F7F9');
     this.ensure(48);
     header();
@@ -60,7 +57,7 @@ export class PdfReport {
     this.y += 6;
   }
 
-  private row(columns: PdfColumn[], cells: PdfCell[], size: number, bold: boolean, fill?: string) {
+  private row(columns: PdfColumn[], cells: string[], size: number, bold: boolean, fill?: string) {
     const height = size * 2;
     let x = 24;
     columns.forEach((c, i) => {
@@ -68,10 +65,9 @@ export class PdfReport {
       if (background) this.doc.rect(x, this.y, c.width, height).fill(background);
       this.doc.lineWidth(0.4).strokeColor(LINE).rect(x, this.y, c.width, height).stroke();
       const cell = cells[i] ?? '';
-      const colored = typeof cell !== 'string';
-      const font = this.doc.font(bold || colored ? 'bold' : 'regular').fillColor(colored ? cell.color : '#111827');
+      const font = this.doc.font(bold ? 'bold' : 'regular').fillColor('#111827');
       const inner = c.width - 3;
-      let text = colored ? cell.text : cell;
+      let text = cell;
       // ย่อตัวอักษรก่อน แล้วค่อยตัดท้าย เพื่อไม่ให้ชื่อยาวล้นไปทับช่องถัดไป
       let fontSize = size;
       while (fontSize > size - 1.5 && font.fontSize(fontSize).widthOfString(text) > inner) fontSize -= 0.5;

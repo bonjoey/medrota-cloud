@@ -17,7 +17,6 @@ import {
   type ConflictCheckResult,
   type LeaveRequestRecord,
   type Schedule,
-  type ScheduleAssignment,
   type ScheduleChangeLog,
   type ScheduleDetail,
   type ScheduleStatus,
@@ -26,7 +25,7 @@ import {
 } from '@/lib/api-client';
 import { sortShiftTypes } from '@/lib/shift-style';
 import { Alert, Badge, Button, Card, Spinner } from '@/components/ui';
-import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterView } from '@/components/roster-grid';
+import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
 import { formatDateTime, formatDay } from '@/lib/overtime-format';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
@@ -47,7 +46,9 @@ interface OpenCell {
   person: RosterPerson;
   date: string;
   anchor: DOMRect;
-  mode: 'card' | 'edit';
+  mode: 'card' | 'edit' | 'add';
+  /** เวรที่กำลังแก้ เมื่อวันนั้นมีหลายเวร */
+  assignmentId?: string;
 }
 
 /**
@@ -144,11 +145,11 @@ export default function ScheduleDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scheduleMonth, wardId]);
 
-  const assignmentMap = useMemo(() => {
-    const map = new Map<string, ScheduleAssignment>();
-    schedule?.assignments.forEach((a) => {
-      const dateStr = a.date.slice(0, 10);
-      map.set(`${a.userId}_${dateStr}`, a);
+  const shiftMap = useMemo(() => {
+    const map = new Map<string, RosterShift[]>();
+    sortShiftTypes(schedule?.assignments.map((a) => ({ ...a, startTime: a.shiftType.startTime })) ?? []).forEach((a) => {
+      const key = `${a.userId}_${a.date.slice(0, 10)}`;
+      map.set(key, [...(map.get(key) ?? []), { id: a.id, shift: a.shiftType, overtime: a.isOvertime }]);
     });
     return map;
   }, [schedule]);
@@ -183,18 +184,26 @@ export default function ScheduleDetailPage() {
   const canApprove = canApproveSchedule(user.role);
 
   /** บันทึกทีละวัน เพราะ API ตรวจกฎรายวัน; คืนข้อความเมื่อมีวันที่บันทึกไม่ได้ (วันที่สำเร็จแล้วยังอยู่) */
-  async function saveDays(userId: string, dates: string[], shiftTypeId: string | null, isOvertime?: boolean): Promise<string | null> {
+  async function saveDays(
+    userId: string,
+    dates: string[],
+    shiftTypeId: string | null,
+    options: { isOvertime?: boolean; add?: boolean; edit?: { date: string; assignmentId: string } } = {},
+  ): Promise<string | null> {
+    const { isOvertime, add, edit } = options;
     const failed: string[] = [];
     let message = '';
     for (const date of dates) {
-      const existing = assignmentMap.get(`${userId}_${date}`);
+      const existing = shiftMap.get(`${userId}_${date}`) ?? [];
+      const assignmentId = edit?.date === date ? edit.assignmentId : undefined;
       try {
         if (shiftTypeId) {
-          const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date, isOvertime });
-          setSchedule((prev) => prev && { ...prev, assignments: [...prev.assignments.filter((a) => a.id !== updated.id), updated] });
-        } else if (existing) {
-          await schedulesApi.removeAssignment(schedule!.id, existing.id);
-          setSchedule((prev) => prev && { ...prev, assignments: prev.assignments.filter((a) => a.id !== existing.id) });
+          const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date, isOvertime, add, assignmentId });
+          // ไม่ได้เพิ่มหรือแก้เฉพาะเวร = เวรเดิมทั้งวันถูกแทนที่
+          const gone = new Set([updated.id, ...(add || assignmentId ? [] : existing.map((x) => x.id))]);
+          setSchedule((prev) => prev && { ...prev, assignments: [...prev.assignments.filter((a) => !gone.has(a.id)), updated] });
+        } else {
+          for (const { id: goneId } of existing) await removeShift(goneId);
         }
       } catch (err) {
         failed.push(String(Number(date.slice(8))));
@@ -206,6 +215,11 @@ export default function ScheduleDetailPage() {
       .then((summary) => setSchedule((prev) => prev && { ...prev, summary }))
       .catch(() => undefined);
     return failed.length ? `บันทึกวันที่ ${failed.join(', ')} ไม่ได้: ${message}` : null;
+  }
+
+  async function removeShift(assignmentId: string) {
+    await schedulesApi.removeAssignment(schedule!.id, assignmentId);
+    setSchedule((prev) => prev && { ...prev, assignments: prev.assignments.filter((a) => a.id !== assignmentId) });
   }
 
   async function handleDrop(userId: string, date: string, shiftTypeId: string) {
@@ -315,7 +329,8 @@ export default function ScheduleDetailPage() {
     view === 'week' && weekIndex < weeks.length - 1 ? () => setWeekIndex(weekIndex + 1) : openSibling(after.getFullYear(), after.getMonth() + 1);
   const people: RosterPerson[] = staff.map((u) => ({ id: u.id, name: u.fullName, sub: `${u.positionLevel} · ${u.employeeCode}` }));
   const scheduled = new Set(schedule.assignments.map((a) => a.userId));
-  const openAssignment = openCell && assignmentMap.get(`${openCell.person.id}_${openCell.date}`);
+  const openShifts = (openCell && shiftMap.get(`${openCell.person.id}_${openCell.date}`)) || [];
+  const editing = openCell?.mode === 'edit' ? (openShifts.find((s) => s.id === openCell.assignmentId) ?? openShifts[0]) : undefined;
 
   return (
     <div>
@@ -579,8 +594,7 @@ export default function ScheduleDetailPage() {
           const key = `${userId}_${date}`;
           const proposal = previewMap.get(key);
           return {
-            shift: assignmentMap.get(key)?.shiftType,
-            overtime: assignmentMap.get(key)?.isOvertime,
+            shifts: shiftMap.get(key),
             proposed: proposal && shiftTypes.find((t) => t.code === proposal.shift_type_code),
             onLeave: isOnLeave(userId, date),
             off: scheduled.has(userId),
@@ -592,7 +606,7 @@ export default function ScheduleDetailPage() {
           const key = `${person.id}_${date}`;
           const proposal = previewMap.get(key);
           if (proposal) setExplainCell(proposal);
-          else if (assignmentMap.has(key)) setOpenCell({ person, date, anchor, mode: 'card' });
+          else if (shiftMap.has(key)) setOpenCell({ person, date, anchor, mode: 'card' });
           else if (editable) setOpenCell({ person, date, anchor, mode: 'edit' });
         }}
       />
@@ -605,23 +619,29 @@ export default function ScheduleDetailPage() {
         <Popover
           key={`${openCell.person.id}${openCell.date}`}
           anchor={openCell.anchor}
-          label={openCell.mode === 'edit' ? 'กำหนดเวร' : 'รายละเอียดเวร'}
+          label={openCell.mode === 'edit' ? 'กำหนดเวร' : openCell.mode === 'add' ? 'เพิ่มเวร' : 'รายละเอียดเวร'}
           onClose={closeCell}
         >
-          {openCell.mode === 'card' && openAssignment ? (
+          {openCell.mode === 'card' && openShifts.length > 0 ? (
             <ShiftCard
               person={openCell.person}
               date={openCell.date}
-              shift={openAssignment.shiftType}
-              overtime={openAssignment.isOvertime}
+              shifts={openShifts}
               wardName={schedule.ward?.name}
               onClose={closeCell}
-              onEdit={editable ? () => setOpenCell({ ...openCell, mode: 'edit' }) : undefined}
+              onEdit={editable ? (assignmentId) => setOpenCell({ ...openCell, mode: 'edit', assignmentId }) : undefined}
+              onAdd={editable && openShifts.length < shiftTypes.length ? () => setOpenCell({ ...openCell, mode: 'add' }) : undefined}
               onDelete={
                 editable
-                  ? async () => {
+                  ? async (assignmentId) => {
                       closeCell();
-                      setActionError(await saveDays(openCell.person.id, [openCell.date], null));
+                      try {
+                        await removeShift(assignmentId);
+                        const summary = await schedulesApi.summary(schedule.id);
+                        setSchedule((prev) => prev && { ...prev, summary });
+                      } catch (err) {
+                        setActionError(err instanceof ApiError ? err.message : 'ลบเวรไม่สำเร็จ');
+                      }
                     }
                   : undefined
               }
@@ -630,11 +650,19 @@ export default function ScheduleDetailPage() {
             <ShiftEditor
               person={openCell.person}
               date={openCell.date}
-              current={openAssignment?.shiftType}
-              currentOvertime={openAssignment?.isOvertime}
+              key={openCell.mode}
+              current={editing?.shift}
+              currentOvertime={editing?.overtime}
+              taken={openCell.mode === 'add' ? openShifts.map((s) => s.shift.id) : undefined}
               shiftTypes={shiftTypes}
               occupied={new Set(schedule.assignments.filter((a) => a.userId === openCell.person.id).map((a) => a.date.slice(0, 10)))}
-              onSave={(dates, shiftTypeId, isOvertime) => saveDays(openCell.person.id, dates, shiftTypeId, isOvertime)}
+              onSave={(dates, shiftTypeId, isOvertime) =>
+                saveDays(openCell.person.id, dates, shiftTypeId, {
+                  isOvertime,
+                  add: openCell.mode === 'add' || undefined,
+                  edit: editing && { date: openCell.date, assignmentId: editing.id },
+                })
+              }
               onClose={closeCell}
             />
           )}

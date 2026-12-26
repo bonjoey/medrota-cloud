@@ -64,6 +64,11 @@ describe('calculateMonth', () => {
     expect(run([ot], [punch('2026-11-02 16:40', '2026-11-03 00:00')])[0].calculatedOtMinutes).toBe(420);
   });
 
+  it('เวรปกติต่อด้วยเวร OT ในวันเดียว แตะบัตรครั้งเดียวยาว 16 ชม. ได้ OT เฉพาะเวรที่สอง', () => {
+    const lines = run([shift('2026-11-02', 'M'), { ...shift('2026-11-02', 'A'), isOvertime: true }], [punch('2026-11-02 08:00', '2026-11-03 00:00')]);
+    expect(lines.map((l) => [l.actualMinutes, l.calculatedOtMinutes])).toEqual([[480, 0], [480, 480]]);
+  });
+
   it('เวรที่ติ๊ก OT แต่ไม่มา ไม่ได้ OT และต้องให้หัวหน้าตรวจ', () => {
     expect(run([{ ...shift('2026-11-02', 'M'), isOvertime: true }], [])[0]).toMatchObject({ kind: 'ABSENT', calculatedOtMinutes: 0, needsReview: true });
   });

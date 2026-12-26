@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, nursePortalApi, type CalendarEntry } from '@/lib/api-client';
-import { OVERTIME_TEXT, styleOfShift } from '@/lib/shift-style';
+import { OVERTIME_TEXT, sortShiftTypes, styleOfShift } from '@/lib/shift-style';
 import { PeriodPicker } from '@/components/period-picker';
 import { Alert, Card, EmptyState, PageHeader, Spinner } from '@/components/ui';
 
@@ -28,8 +28,11 @@ export default function MyCalendarPage() {
   }, [month, year]);
 
   const byDay = useMemo(() => {
-    const map = new Map<number, CalendarEntry>();
-    entries?.forEach((e) => map.set(new Date(e.date).getDate(), e));
+    const map = new Map<number, CalendarEntry[]>();
+    sortShiftTypes(entries ?? []).forEach((e) => {
+      const day = new Date(e.date).getDate();
+      map.set(day, [...(map.get(day) ?? []), e]);
+    });
     return map;
   }, [entries]);
 
@@ -63,13 +66,12 @@ export default function MyCalendarPage() {
             {Array.from({ length: firstWeekday }).map((_, i) => (
               <div key={`blank-${i}`} />
             ))}
-            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
-              const entry = byDay.get(day);
-              return (
+            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => (
                 <div key={day} className="min-h-16 rounded-md border border-gray-200 p-1 text-sm md:min-h-24">
                   <div className="text-ink-muted">{day}</div>
-                  {entry && (
+                  {byDay.get(day)?.map((entry) => (
                     <div
+                      key={entry.shiftTypeCode}
                       className="mt-1 truncate rounded border-l-[3px] px-1 py-0.5 font-medium"
                       style={{ background: styleOfShift(entry).bg, borderColor: styleOfShift(entry).bar, color: entry.isOvertime ? OVERTIME_TEXT : styleOfShift(entry).text }}
                       title={`${entry.shiftTypeName}${entry.isOvertime ? ' (OT)' : ''} ${entry.startTime}-${entry.endTime}`}
@@ -80,10 +82,9 @@ export default function MyCalendarPage() {
                         {entry.isOvertime && ' (OT)'}
                       </span>
                     </div>
-                  )}
+                  ))}
                 </div>
-              );
-            })}
+            ))}
           </div>
         </Card>
       )}

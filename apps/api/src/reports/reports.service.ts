@@ -15,15 +15,12 @@ interface ActorContext {
   wardId?: string | null;
 }
 
-const OVERTIME_BLUE = '#0000FF';
-
 interface ReportRow {
   employeeCode: string;
   fullName: string;
   positionLevel: PositionLevel;
-  byDate: Record<string, string>; // "YYYY-MM-DD" -> ชื่อเวร
-  kindByDate: Record<string, ShiftKind>;
-  overtimeDates: Set<string>;
+  /** "YYYY-MM-DD" -> เวรปกติของวันนั้น (ไม่รวมเวร OT) เรียงเช้า บ่าย ดึก */
+  byDate: Record<string, Array<{ name: string; kind: ShiftKind }>>;
   totalShifts: number;
   totalHours: number;
 }
@@ -87,17 +84,16 @@ export class ReportsService {
           fullName: a.user.fullName,
           positionLevel: a.user.positionLevel,
           byDate: {},
-          kindByDate: {},
-          overtimeDates: new Set(),
           totalShifts: 0,
           totalHours: 0,
         });
       }
       const row = rowsByUser.get(key)!;
-      const dateKey = a.date.toISOString().slice(0, 10);
-      row.byDate[dateKey] = a.isOvertime ? `${a.shiftType.name} OT` : a.shiftType.name;
-      if (a.isOvertime) row.overtimeDates.add(dateKey);
-      row.kindByDate[dateKey] = shiftKindOf(a.shiftType.startTime);
+      // เวร OT อยู่ในรายงาน OT เท่านั้น
+      if (a.isOvertime) continue;
+      const day = (row.byDate[dateKeyOf(a.date)] ??= []);
+      day.push({ name: a.shiftType.name, kind: shiftKindOf(a.shiftType.startTime) });
+      day.sort((x, y) => SHIFT_KINDS.indexOf(x.kind) - SHIFT_KINDS.indexOf(y.kind));
       row.totalShifts += 1;
       row.totalHours += computeShiftHours(a.shiftType.startTime, a.shiftType.endTime, a.shiftType.crossesMidnight);
     }
@@ -121,17 +117,11 @@ export class ReportsService {
       sheet.addRow([
         row.employeeCode,
         row.fullName,
-        ...dateKeys.map((d) => row.byDate[d] ?? ''),
+        ...dateKeys.map((d) => (row.byDate[d] ?? []).map((x) => x.name).join(' + ')),
         row.totalShifts,
         Math.round(row.totalHours * 100) / 100,
       ]);
     }
-
-    rows.forEach((row, i) =>
-      dateKeys.forEach((d, c) => {
-        if (row.overtimeDates.has(d)) sheet.getCell(i + 2, c + 3).font = { bold: true, color: { argb: 'FF0000FF' } };
-      }),
-    );
 
     sheet.columns.forEach((col, idx) => {
       col.width = idx < 2 ? 20 : 11;
@@ -146,57 +136,43 @@ export class ReportsService {
     return Buffer.from(arrayBuffer);
   }
 
-  /** รายงานผลการปฏิบัติงานขึ้นเวร: อักษรย่อ ช/บ/ด, O = วันหยุด และจำนวนคนต่อวันแยกเวร */
+  /** รายงานผลการปฏิบัติงานขึ้นเวร: อักษรย่อ ช/บ/ด, O = วันหยุด และจำนวนคนต่อวันแยกเวร ไม่รวมเวร OT */
   async generatePdf(scheduleId: string, actor: ActorContext, position?: PositionLevel): Promise<Buffer> {
     const { schedule, dateKeys, rows } = await this.loadReportData(scheduleId, actor, position);
-    const overtime = await this.prisma.overtimeRecord.findMany({
-      where: { period: { hospitalId: actor.hospitalId, year: schedule.year, month: schedule.month, lastCalculatedAt: { not: null } } },
-      select: { otHours: true, user: { select: { employeeCode: true } } },
-    });
-    const otHours = new Map(overtime.map((r) => [r.user.employeeCode, Number(r.otHours)]));
-
     const pdf = new PdfReport();
     pdf.line('รายงานตารางการขึ้นปฏิบัติงาน', { size: 13, bold: true });
     pdf.line(`${schedule.ward.name} ${schedule.ward.hospital.name}`);
     pdf.line(`ประจำเดือน ${THAI_MONTHS[schedule.month - 1]} พ.ศ. ${schedule.year + 543}`, { gap: 6 });
     if (schedule.status !== 'PUBLISHED') pdf.line('ฉบับร่าง ยังไม่ประกาศใช้', { size: 9, bold: true });
 
-    const days = await this.dayColumns(dateKeys, actor.hospitalId, pdf.width - 22 - 30 - 112 - 5 * 26);
+    const days = await this.dayColumns(dateKeys, actor.hospitalId, pdf.width - 22 - 30 - 112 - 4 * 26);
     const columns: PdfColumn[] = [
       { label: 'ลำดับ', width: 22 },
       { label: 'ระดับ', width: 30 },
       { label: 'ชื่อ-สกุล', width: 112, align: 'left' },
       ...days,
-      ...['หยุด', 'ช', 'บ', 'ด', 'OT (ชม.)'].map((label) => ({ label, width: 26 })),
+      ...['หยุด', 'ช', 'บ', 'ด'].map((label) => ({ label, width: 26 })),
     ];
-    const countKind = (row: ReportRow, kind: ShiftKind) => Object.values(row.kindByDate).filter((k) => k === kind).length;
+    const countKind = (row: ReportRow, kind: ShiftKind) => Object.values(row.byDate).flat().filter((x) => x.kind === kind).length;
     pdf.table(
       columns,
       rows.map((row, i) => [
         String(i + 1),
         row.positionLevel,
         row.fullName,
-        ...dateKeys.map((d) => {
-          if (!row.kindByDate[d]) return 'O';
-          const letter = SHIFT_LETTERS[row.kindByDate[d]];
-          // ใส่ * คู่กับสี เพราะรายงานมักพิมพ์ขาวดำ
-          return row.overtimeDates.has(d) ? { text: `${letter}*`, color: OVERTIME_BLUE } : letter;
-        }),
-        String(dateKeys.length - row.totalShifts),
+        ...dateKeys.map((d) => (row.byDate[d] ?? []).map((x) => SHIFT_LETTERS[x.kind]).join('') || 'O'),
+        String(dateKeys.length - Object.keys(row.byDate).length),
         ...SHIFT_KINDS.map((k) => String(countKind(row, k))),
-        otHours.has(row.employeeCode) ? String(otHours.get(row.employeeCode)) : '-',
       ]),
       SHIFT_KINDS.map((kind) => [
         '',
         '',
         `จำนวนคนเวร ${SHIFT_LETTERS[kind]}`,
-        ...dateKeys.map((d) => String(rows.filter((r) => r.kindByDate[d] === kind).length)),
+        ...dateKeys.map((d) => String(rows.filter((r) => r.byDate[d]?.some((x) => x.kind === kind)).length)),
         '',
         ...SHIFT_KINDS.map((k) => (k === kind ? String(rows.reduce((sum, r) => sum + countKind(r, k), 0)) : '')),
-        '',
       ]),
     );
-    pdf.line('ช = เช้า   บ = บ่าย   ด = ดึก   O = วันหยุด   ตัวอักษรสีน้ำเงินมี * = เวร OT   OT เป็น - หมายถึงยังไม่ได้คำนวณ OT ของเดือนนี้', { size: 8, align: 'left' });
     pdf.signatures(resolveSigners(schedule.ward.hospital.reportSigners, schedule.ward.reportSigners));
     return pdf.finish();
   }
@@ -268,7 +244,6 @@ export class ReportsService {
         ],
       ],
     );
-    pdf.line('ช่องรายวันเป็นจำนวนชั่วโมง OT  จำนวนเงินคิดตามตัวคูณของแต่ละเวร และไม่รวมรายการปรับปรุงย้อนหลัง', { size: 8, align: 'left' });
     pdf.signatures(['ผู้จัดทำ', 'หัวหน้าหอผู้ป่วย', 'หัวหน้าพยาบาล', 'เจ้าหน้าที่การเงิน'].map((position) => ({ position })));
     return pdf.finish();
   }

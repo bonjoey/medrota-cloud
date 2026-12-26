@@ -448,7 +448,7 @@ export const schedulesApi = {
   create: (data: { wardId: string; month: number; year: number }) => post<Schedule>('/schedules', data),
   get: (id: string) => get<ScheduleDetail>(`/schedules/${id}`),
   summary: (id: string) => get<ScheduleSummaryRow[]>(`/schedules/${id}/summary`),
-  upsertAssignment: (id: string, data: { userId: string; shiftTypeId: string; date: string; isOvertime?: boolean }) =>
+  upsertAssignment: (id: string, data: { userId: string; shiftTypeId: string; date: string; isOvertime?: boolean; assignmentId?: string; add?: boolean }) =>
     put<ScheduleAssignment>(`/schedules/${id}/assignments`, data),
   removeAssignment: (id: string, assignmentId: string) => del(`/schedules/${id}/assignments/${assignmentId}`),
   checkConflicts: (id: string) => post<ConflictCheckResult>(`/schedules/${id}/check-conflicts`),

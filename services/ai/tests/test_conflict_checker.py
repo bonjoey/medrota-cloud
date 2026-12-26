@@ -49,7 +49,7 @@ def test_valid_schedule_has_no_violations():
 def test_double_booking_detected():
     assignments = [
         _a("a1", "u1", "2026-01-01", "MORNING"),
-        _a("a2", "u1", "2026-01-01", "NIGHT"),
+        _a("a2", "u1", "2026-01-01", "MORNING"),
     ]
     result = check_conflicts(_base_request(assignments, rules=[]))
     assert result.is_valid is False
@@ -134,3 +134,47 @@ def test_min_staff_per_shift_flags_understaffed_day_with_no_assignment_at_all():
     ]
     assert len(jan1_violations) == 1
     assert "1 คน" in jan1_violations[0].message
+
+
+TIMED = [
+    {"code": "MORNING", "startTime": "08:00", "endTime": "16:00", "crossesMidnight": False},
+    {"code": "AFTERNOON", "startTime": "16:00", "endTime": "00:00", "crossesMidnight": False},
+    {"code": "NIGHT", "startTime": "00:00", "endTime": "08:00", "crossesMidnight": True},
+    {"code": "LONG", "startTime": "08:00", "endTime": "20:00", "crossesMidnight": False},
+]
+
+
+def _keys(shifts, rules=(), **overrides):
+    rows = [_a(f"a{i}", "u1", d, c) for i, (d, c) in enumerate(shifts)]
+    return [v.rule_key for v in check_conflicts(_base_request(rows, list(rules), shift_types=TIMED, **overrides)).violations]
+
+
+def test_three_shifts_in_a_day_are_allowed():
+    assert _keys([("2026-01-05", c) for c in ("NIGHT", "AFTERNOON", "MORNING")]) == []
+
+
+def test_fourth_shift_in_a_row_is_blocked():
+    day = [("2026-01-05", c) for c in ("MORNING", "AFTERNOON", "NIGHT")]
+    assert _keys([*day, ("2026-01-06", "MORNING")]) == ["MAX_CONSECUTIVE_SHIFTS"]
+    assert _keys([*day, ("2026-01-06", "AFTERNOON")]) == []
+
+
+def test_overlapping_shifts_on_one_day_are_blocked():
+    assert _keys([("2026-01-05", "LONG"), ("2026-01-05", "AFTERNOON")]) == ["NO_DOUBLE_BOOKING"]
+
+
+def test_consecutive_limit_follows_the_rule_row():
+    rule = SchedulingRule(rule_key="MAX_CONSECUTIVE_SHIFTS", rule_type="HARD", parameters={"maxShifts": 1})
+    assert _keys([("2026-01-05", "MORNING"), ("2026-01-05", "AFTERNOON")], [rule]) == ["MAX_CONSECUTIVE_SHIFTS"]
+
+
+def test_chain_across_months_counts():
+    before = [_a(f"p{c}", "u1", "2025-12-31", c) for c in ("MORNING", "AFTERNOON", "NIGHT")]
+    assert _keys([("2026-01-01", "MORNING")], adjacent_assignments=before) == ["MAX_CONSECUTIVE_SHIFTS"]
+    assert _keys([("2026-01-03", "MORNING")], adjacent_assignments=before) == []
+
+
+def test_rest_rule_sees_every_shift_of_a_day():
+    rest = SchedulingRule(rule_key="MIN_REST_HOURS", rule_type="HARD", parameters={})
+    shifts = [("2026-01-05", "NIGHT"), ("2026-01-05", "MORNING"), ("2026-01-06", "MORNING")]
+    assert _keys(shifts, [rest]) == ["MIN_REST_HOURS"]

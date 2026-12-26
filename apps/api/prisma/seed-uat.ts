@@ -176,8 +176,15 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
   for (const code of ['MORNING', 'AFTERNOON', 'NIGHT']) {
     const target = med1Roster.find((s) => s.userId === overtimeNurse.id && s.code === code);
     if (target) {
-      await tx.scheduleAssignment.update({ where: { userId_date: { userId: overtimeNurse.id, date: dateFromKey(target.date) } }, data: { isOvertime: true } });
+      await tx.scheduleAssignment.updateMany({ where: { userId: overtimeNurse.id, date: dateFromKey(target.date) }, data: { isOvertime: true } });
     }
+  }
+  // วันที่ขึ้น 2 เวร: เวรเช้าตามปกติ ต่อเวรบ่ายเป็น OT
+  const long = med1Roster.filter((s) => s.userId === overtimeNurse.id && s.code === 'MORNING' && Number(s.date.slice(8)) >= 15)[0];
+  if (long) {
+    await tx.scheduleAssignment.create({
+      data: { scheduleId: med1ScheduleId, userId: overtimeNurse.id, shiftTypeId: shiftId.get('AFTERNOON')!, date: dateFromKey(long.date), isOvertime: true, isManualOverride: true },
+    });
   }
   const lastMonth = new Date(Date.UTC(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 2, 1));
   const worked = await tx.scheduleAssignment.findFirstOrThrow({

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as clock_time
 
 from ortools.sat.python import cp_model
 
@@ -50,6 +51,32 @@ def shift_hours(meta: dict) -> float:
     if end_minutes <= start_minutes:
         end_minutes += 24 * 60
     return (end_minutes - start_minutes) / 60
+
+
+DEFAULT_MAX_CONSECUTIVE_SHIFTS = 3
+
+
+def shift_window(meta: dict, d: date) -> tuple[datetime, datetime] | None:
+    """เวลาจริงของเวรลงวันที่ d — ดึก 00:00-08:00 ที่ติดธงข้ามคืนคือเช้ามืดของวันถัดไป (ต่อจากเวรบ่าย)
+    แบบเดียวกับ shiftWindow ใน overtime.calculator.ts คืน None ถ้าไม่มีเวลาเริ่ม/จบ"""
+    if not meta.get("startTime") or not meta.get("endTime"):
+        return None
+    hour, minute = (int(p) for p in meta["startTime"].split(":"))
+    start = datetime.combine(d, clock_time(hour, minute))
+    end = start + timedelta(hours=shift_hours(meta))
+    if meta.get("crossesMidnight") and end.date() == d:
+        start, end = start + timedelta(days=1), end + timedelta(days=1)
+    return start, end
+
+
+def max_consecutive_shifts(rules: list) -> int:
+    """กฎบังคับเสมอแม้ไม่มีแถวกฎ — แถวกฎใช้เปลี่ยนตัวเลขเท่านั้น"""
+    limits = [
+        int(r.parameters.get("maxShifts") or DEFAULT_MAX_CONSECUTIVE_SHIFTS)
+        for r in rules
+        if r.rule_type.value == "HARD" and r.rule_key == "MAX_CONSECUTIVE_SHIFTS"
+    ]
+    return min(limits, default=DEFAULT_MAX_CONSECUTIVE_SHIFTS)
 
 
 class HardConstraintBuilder:
@@ -90,9 +117,16 @@ class HardConstraintBuilder:
         # fixed_assignments ทั้งหมด (ทั้งที่มีเวรและวันว่าง) ส่วนในหน้าต่างปล่อยให้ Solver
         # ค้นหาใหม่ได้เต็มที่ตามปกติ
         self.resolve_window = request.resolve_window
-        self.fixed_by_user_date: dict[tuple[str, date], str] = {
-            (fa.user_id, fa.date): fa.shift_type_code for fa in request.fixed_assignments
-        }
+        self.fixed_by_user_date: dict[tuple[str, date], set[str]] = defaultdict(set)
+        for fa in request.fixed_assignments:
+            self.fixed_by_user_date[(fa.user_id, fa.date)].add(fa.shift_type_code)
+
+    def max_shifts_on(self, u: str, d: date) -> int:
+        """AI จัดให้วันละ 1 เวรเสมอ ยกเว้นวันที่หัวหน้าพยาบาลเพิ่มเวรเองไว้แล้วและถูกตรึง"""
+        pinned = self.resolve_window is not None and (
+            not self._in_resolve_window(d) or self.request.keep_assigned_in_window
+        )
+        return max(1, len(self.fixed_by_user_date.get((u, d), ()))) if pinned else 1
 
     def _in_resolve_window(self, d: date) -> bool:
         """คืนค่า True ถ้าวันนี้เป็นวันที่ Solver ค้นหาใหม่ได้ (ไม่ได้ถูกตรึง)
@@ -111,19 +145,21 @@ class HardConstraintBuilder:
             return
         for u in self.users:
             for d in self.days:
-                fixed_code = self.fixed_by_user_date.get((u, d))
+                fixed_codes = self.fixed_by_user_date.get((u, d), set())
+                fixed_label = ", ".join(sorted(fixed_codes))
                 if self._in_resolve_window(d):
-                    if self.request.keep_assigned_in_window and fixed_code:
-                        lit = self._assume("FIXED_ASSIGNMENT_PIN", f"{u} มีเวรเดิม '{fixed_code}' วันที่ {d.isoformat()} ที่ต้องคงไว้")
-                        self.model.Add(self.x[(u, d, fixed_code)] == 1).OnlyEnforceIf(lit)
+                    if self.request.keep_assigned_in_window and fixed_codes:
+                        lit = self._assume("FIXED_ASSIGNMENT_PIN", f"{u} มีเวรเดิม '{fixed_label}' วันที่ {d.isoformat()} ที่ต้องคงไว้")
+                        for sc in fixed_codes:
+                            self.model.Add(self.x[(u, d, sc)] == 1).OnlyEnforceIf(lit)
                     continue
                 lit = self._assume(
                     "FIXED_ASSIGNMENT_PIN",
-                    f"{u} มีเวรเดิม '{fixed_code or 'วันว่าง'}' ที่ถูกตรึงไว้ในวันที่ {d.isoformat()} "
+                    f"{u} มีเวรเดิม '{fixed_label or 'วันว่าง'}' ที่ถูกตรึงไว้ในวันที่ {d.isoformat()} "
                     "(อยู่นอกช่วงที่ให้ Solver จัดใหม่)",
                 )
                 for sc in self.shift_codes:
-                    self.model.Add(self.x[(u, d, sc)] == (1 if sc == fixed_code else 0)).OnlyEnforceIf(lit)
+                    self.model.Add(self.x[(u, d, sc)] == (1 if sc in fixed_codes else 0)).OnlyEnforceIf(lit)
 
     def add_replacement_cap(self) -> None:
         """หาคนแทน: จำนวนคนต่อเวรในช่วงนั้นต้องไม่เกินของเดิม ไม่เช่นนั้นเป้าหมายกระจายงานจะดึงคนเข้ามาเกินจำเป็น"""
@@ -154,11 +190,37 @@ class HardConstraintBuilder:
         """Hard: ห้ามมอบหมายเวรซ้อนทับในวันเดียวกัน (ห้ามละเมิดเด็ดขาด)"""
         for u in self.users:
             for d in self.days:
+                limit = self.max_shifts_on(u, d)
                 lit = self._assume(
                     "NO_DOUBLE_BOOKING",
-                    f"{u} ต้องไม่ได้รับมอบหมายมากกว่า 1 เวรในวันที่ {d.isoformat()}",
+                    f"{u} ต้องไม่ได้รับมอบหมายมากกว่า {limit} เวรในวันที่ {d.isoformat()}",
                 )
-                self.model.Add(sum(self.x[(u, d, sc)] for sc in self.shift_codes) <= 1).OnlyEnforceIf(lit)
+                self.model.Add(sum(self.x[(u, d, sc)] for sc in self.shift_codes) <= limit).OnlyEnforceIf(lit)
+
+    def add_max_consecutive_shifts(self) -> None:
+        """Hard: เวรต่อเนื่องไม่พักไม่เกินเกณฑ์ (ruleKey = MAX_CONSECUTIVE_SHIFTS ไม่มีแถวกฎ = 3)
+        AI เองจัดวันละเวร จึงเกินได้เฉพาะคนที่มีวันขึ้นหลายเวรตรึงไว้"""
+        limit = max_consecutive_shifts(self.request.rules)
+        slots = [(d, sc, shift_window(meta, d)) for d in self.days for sc, meta in self.shift_by_code.items()]
+        timed = [(d, sc, w) for d, sc, w in slots if w]
+        by_start: dict[datetime, list] = defaultdict(list)
+        for slot in timed:
+            by_start[slot[2][0]].append(slot)
+        chains = [[slot] for slot in timed]
+        for _ in range(limit):
+            chains = [[*c, nxt] for c in chains for nxt in by_start.get(c[-1][2][1], [])]
+        for u in self.users:
+            if limit > 1 and all(self.max_shifts_on(u, d) == 1 for d in self.days):
+                continue
+            for chain in chains:
+                # ตารางเดิมที่เกินอยู่แล้วไม่ใช่เรื่องที่ตัวจัดเวรแก้ได้ ปล่อยให้การตรวจกฎเป็นผู้รายงาน
+                if all(sc in self.fixed_by_user_date.get((u, d), ()) for d, sc, _ in chain):
+                    continue
+                lit = self._assume(
+                    "MAX_CONSECUTIVE_SHIFTS",
+                    f"{u} ต้องไม่ขึ้นเวรต่อเนื่องเกิน {limit} เวร (เริ่มวันที่ {chain[0][0].isoformat()})",
+                )
+                self.model.Add(sum(self.x[(u, d, sc)] for d, sc, _ in chain) <= limit).OnlyEnforceIf(lit)
 
     def add_approved_leave_block(self) -> None:
         """Hard: วันลาที่อนุมัติแล้วห้ามมอบหมายเวรทับ (PRD หัวข้อ 4.3 ขั้นตอนที่ 3)"""
@@ -283,6 +345,7 @@ class HardConstraintBuilder:
         self.add_max_monthly_hours()
         self.add_max_consecutive_shift_type()
         self.add_min_rest_between_shifts()
+        self.add_max_consecutive_shifts()
         self.add_fixed_assignment_pins()
         self.add_replacement_cap()
 
@@ -328,7 +391,10 @@ def _build_pattern_transitions(model: cp_model.CpModel, builder: HardConstraintB
             transition = model.NewBoolVar(f"transition_{u}_{d_cur}")
             for a in builder.shift_codes:
                 others = [builder.x[(u, d_cur, b)] for b in builder.shift_codes if b != a]
-                if others:
+                if builder.max_shifts_on(u, d_cur) > 1:
+                    for other in others:
+                        model.Add(transition >= builder.x[(u, d_prev, a)] + other - 1)
+                elif others:
                     model.Add(transition >= builder.x[(u, d_prev, a)] + sum(others) - 1)
             transitions.append(transition)
     return transitions
@@ -340,6 +406,8 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
     รองรับ ruleKey ใน MODELED_SOFT_RULE_KEYS — PERSONAL_PREFERENCE รับไว้แต่ยังไม่มีผลเพราะยังไม่มี
     Input ความต้องการส่วนบุคคลจริงจนกว่าจะถึง Sprint 21 (ส่วนขยาย)"""
     terms = []  # list[(LinearExpr, int weight)]
+    # เพดานจำนวนเวรต่อคน เผื่อวันที่ถูกตรึงไว้หลายเวร
+    extra = max((sum(builder.max_shifts_on(u, d) - 1 for d in builder.days) for u in builder.users), default=0)
     night_codes = [sc for sc, meta in builder.shift_by_code.items() if meta.get("crossesMidnight")]
     public_holidays = set(request.holidays)
     holiday_days = [d for d in builder.days if d.weekday() >= 5 or d in public_holidays]
@@ -355,7 +423,7 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
                 for u in builder.users
             ]
             if counts:
-                terms.append((_add_spread_var(model, counts, len(builder.days), "night_fair"), weight))
+                terms.append((_add_spread_var(model, counts, len(builder.days) + extra, "night_fair"), weight))
 
         elif rule.rule_key == "HOLIDAY_SHIFT_FAIRNESS" and holiday_days:
             counts = [
@@ -368,7 +436,7 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
                 for u in builder.users
             ]
             if counts:
-                terms.append((_add_spread_var(model, counts, len(holiday_days), "holiday_fair"), weight))
+                terms.append((_add_spread_var(model, counts, len(holiday_days) + extra, "holiday_fair"), weight))
 
         elif rule.rule_key == "SHIFT_PATTERN_CONTINUITY":
             transitions = _build_pattern_transitions(model, builder)
@@ -385,7 +453,7 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
         balanced = [t for u, t in totals.items() if u not in relieved]
         terms.append((sum(totals.values()), 1))
         if len(balanced) > 1:
-            terms.append((_add_spread_var(model, balanced, len(builder.days), "workload"), 5))
+            terms.append((_add_spread_var(model, balanced, len(builder.days) + extra, "workload"), 5))
 
     if terms:
         model.Minimize(sum(expr * w for expr, w in terms))
@@ -460,14 +528,14 @@ def _swap_candidate(
             continue
         prev_day = builder.days[i - 1] if i > 0 else None
         next_day = builder.days[i + 1] if i + 1 < len(builder.days) else None
-        if sc in night_codes and next_day and assigned.get((c, next_day)) in morning_codes:
+        if sc in night_codes and next_day and morning_codes & assigned.get((c, next_day), set()):
             continue  # จะเกิด Quick Return
-        if sc in morning_codes and prev_day and assigned.get((c, prev_day)) in night_codes:
+        if sc in morning_codes and prev_day and night_codes & assigned.get((c, prev_day), set()):
             continue  # จะเกิด Quick Return
         if sc in night_codes and max_consecutive is not None:
             run = 1
             j = i - 1
-            while j >= 0 and assigned.get((c, builder.days[j])) == sc:
+            while j >= 0 and sc in assigned.get((c, builder.days[j]), ()):
                 run += 1
                 j -= 1
             if run > max_consecutive:
@@ -500,7 +568,8 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
     search_model.AddBoolAnd(builder.assumption_lits)
     for u in builder.users:
         for d in builder.days:
-            search_model.AddAtMostOne(builder.x[(u, d, sc)] for sc in builder.shift_codes)
+            if builder.max_shifts_on(u, d) == 1:
+                search_model.AddAtMostOne(builder.x[(u, d, sc)] for sc in builder.shift_codes)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = request.time_limit_seconds
     solver.parameters.num_search_workers = 8
@@ -538,24 +607,24 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
 
         # ลำดับเดียวที่แน่ชัดในการอ่านค่า solver.Value() ก่อน — ใช้สร้างทั้ง assignments และ
         # เป็นตารางอ้างอิงสำหรับ _swap_candidate (คำนวณครั้งเดียว ไม่ query solver ซ้ำ)
-        assigned_lookup: dict[tuple[str, date], str] = {}
+        assigned_lookup: dict[tuple[str, date], set[str]] = defaultdict(set)
         for u in builder.users:
             for d in builder.days:
                 for sc in builder.shift_codes:
                     if (u, d, sc) in builder.x and solver.Value(builder.x[(u, d, sc)]):
-                        assigned_lookup[(u, d)] = sc
+                        assigned_lookup[(u, d)].add(sc)
 
         # หมายเหตุ: ห้ามใส่คะแนนความเหนื่อยล้าลงใน reasons — เพื่อนร่วม Ward เห็นเหตุผลของทุกช่อง
         forecast_need = {(n.date, n.shift_type_code): n.rn + n.pn + n.na for n in request.required_fte}
         day_index = {d: i for i, d in enumerate(builder.days)}
         assignments = []
-        for (u, d), sc in assigned_lookup.items():
+        for (u, d), sc in [(key, code) for key, codes in assigned_lookup.items() for code in sorted(codes)]:
             reasons = [f"ผ่านเงื่อนไขบังคับทั้งหมดที่เกี่ยวข้องกับ {u} ในวันที่ {d.isoformat()}"]
 
             if sc in night_codes and max_consecutive_night is not None:
                 run = 1
                 j = day_index[d] - 1
-                while j >= 0 and assigned_lookup.get((u, builder.days[j])) == sc:
+                while j >= 0 and sc in assigned_lookup.get((u, builder.days[j]), ()):
                     run += 1
                     j -= 1
                 reasons.append(f"เป็นวันที่ {run} ของเวรดึกติดต่อกัน (ไม่เกินเกณฑ์ {max_consecutive_night} วัน)")
@@ -675,22 +744,59 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
 
     violations: list[ConflictViolation] = []
 
-    # NO_DOUBLE_BOOKING — บังคับที่ชั้น DB (unique [userId,date]) อยู่แล้วสำหรับ Schedule
-    # เดียว แต่ตรวจซ้ำที่นี่เผื่อกรณีอนาคตที่ส่งข้อมูลข้าม Schedule มาตรวจพร้อมกัน
+    def locate(items: list[ConflictCheckAssignment]) -> list[ConflictLocation]:
+        return [
+            ConflictLocation(assignment_id=i.assignment_id, user_id=i.user_id, date=i.date, shift_type_code=i.shift_type_code)
+            for i in items
+        ]
+
+    # NO_DOUBLE_BOOKING — ขึ้นหลายเวรในวันเดียวได้ แต่เวรเดียวกันซ้ำหรือเวลาทับกันไม่ได้
+    in_month = {a.assignment_id for a in request.assignments}
+    timeline: dict[str, list[tuple[datetime, datetime, ConflictCheckAssignment]]] = defaultdict(list)
+    for a in [*request.assignments, *request.adjacent_assignments]:
+        window = shift_window(shift_by_code.get(a.shift_type_code, {}), a.date)
+        if window:
+            timeline[a.user_id].append((*window, a))
+    for row in timeline.values():
+        row.sort(key=lambda t: t[0])
+
     for (uid, d), items in by_user_date.items():
-        if len(items) > 1:
-            violations.append(
-                ConflictViolation(
-                    rule_key="NO_DOUBLE_BOOKING",
-                    message=f"{uid} มีเวรมอบหมายมากกว่า 1 เวรในวันที่ {d.isoformat()}",
-                    locations=[
-                        ConflictLocation(
-                            assignment_id=i.assignment_id, user_id=uid, date=d, shift_type_code=i.shift_type_code
+        for i, first in enumerate(items):
+            for second in items[i + 1 :]:
+                wa, wb = (shift_window(shift_by_code.get(x.shift_type_code, {}), d) for x in (first, second))
+                if first.shift_type_code == second.shift_type_code or (wa and wb and wa[0] < wb[1] and wb[0] < wa[1]):
+                    violations.append(
+                        ConflictViolation(
+                            rule_key="NO_DOUBLE_BOOKING",
+                            message=f"{uid} มีเวรที่เวลาทับกันในวันที่ {d.isoformat()}",
+                            locations=locate([first, second]),
                         )
-                        for i in items
-                    ],
+                    )
+
+    # MAX_CONSECUTIVE_SHIFTS — บังคับเสมอ นับเวรที่จบแล้วเริ่มเวรถัดไปทันที (รวมเวรของเดือนข้างเคียง)
+    limit = max_consecutive_shifts(request.rules)
+    for uid, row in timeline.items():
+        chains: list[list[ConflictCheckAssignment]] = []
+        chain_end: datetime | None = None
+        for start, end, a in row:
+            if chain_end is not None and start <= chain_end:
+                chains[-1].append(a)
+                chain_end = max(chain_end, end)
+            else:
+                chains.append([a])
+                chain_end = end
+        for chain in chains:
+            if len(chain) > limit and any(x.assignment_id in in_month for x in chain):
+                violations.append(
+                    ConflictViolation(
+                        rule_key="MAX_CONSECUTIVE_SHIFTS",
+                        message=(
+                            f"{uid} ขึ้นเวรต่อเนื่อง {len(chain)} เวรโดยไม่พัก เกินเกณฑ์ {limit} เวร "
+                            f"(ช่วง {chain[0].date.isoformat()}–{chain[-1].date.isoformat()})"
+                        ),
+                        locations=locate(chain),
+                    )
                 )
-            )
 
     for rule in request.rules:
         if rule.rule_type.value != "HARD":
@@ -755,10 +861,7 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
 
         elif rule.rule_key == "MIN_REST_HOURS":
             for uid, items in by_user.items():
-                for i in range(len(items) - 1):
-                    cur, nxt = items[i], items[i + 1]
-                    if (nxt.date - cur.date).days != 1:
-                        continue
+                for cur, nxt in ((a, b) for a in items for b in by_user_date.get((uid, a.date + timedelta(days=1)), [])):
                     if cur.shift_type_code in night_codes and nxt.shift_type_code in morning_codes:
                         violations.append(
                             ConflictViolation(
