@@ -1,6 +1,6 @@
 import { OvertimeMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsUUID, Max, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsUUID, Max, Min, ValidateIf } from 'class-validator';
 import { PeriodQueryDto, ReasonDto } from '../../attendance/dto/attendance.dto';
 
 export class UpsertPolicyDto {
@@ -27,6 +27,13 @@ export class UpsertPolicyDto {
   @Min(0.01)
   @Max(100000)
   hourlyRateNa!: number;
+
+  /** ไม่ส่งมา = คงค่าเดิม */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  withholdingTaxPercent?: number;
 
   @IsInt()
   @Min(0)

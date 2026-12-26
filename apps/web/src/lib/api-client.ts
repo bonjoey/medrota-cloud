@@ -245,6 +245,7 @@ export interface ScheduleSummaryRow {
   totalShifts: number;
   totalHours: number;
   overtimeShifts: number;
+  vacationDays: number;
   byShiftTypeCode: Record<string, number>;
 }
 
@@ -519,12 +520,15 @@ export interface PersonalAssignment {
 export interface MyScheduleResponse {
   schedule: Schedule | null;
   assignments: PersonalAssignment[];
-  summary: { totalShifts: number; totalHours: number; byShiftTypeCode: Record<string, number> };
+  leaves: Array<{ date: string; leaveType: LeaveType }>;
+  summary: { totalShifts: number; totalHours: number; vacationDays: number; byShiftTypeCode: Record<string, number> };
 }
 
 export interface DepartmentScheduleResponse {
   schedule: Schedule | null;
   assignments: ScheduleAssignment[];
+  /** ลาพักร้อนที่อนุมัติแล้ว รายวัน */
+  vacations: Array<{ date: string; user: { id: string; fullName: string; employeeCode: string } }>;
 }
 
 export interface CalendarEntry {
@@ -678,7 +682,7 @@ export const shiftSwapsApi = {
 
 export const nursePortalApi = {
   mySchedule: (month: number, year: number) => get<MyScheduleResponse>(`/my/schedule?month=${month}&year=${year}`),
-  myCalendar: (month: number, year: number) => get<CalendarEntry[]>(`/my/calendar?month=${month}&year=${year}`),
+  myCalendar: (month: number, year: number) => get<{ entries: CalendarEntry[]; leaves: Array<{ date: string; leaveType: LeaveType }> }>(`/my/calendar?month=${month}&year=${year}`),
   departmentSchedule: (month: number, year: number) =>
     get<DepartmentScheduleResponse>(`/my/department-schedule?month=${month}&year=${year}`),
 };
@@ -748,6 +752,7 @@ export interface OvertimePolicy {
   hourlyRateRn: string;
   hourlyRatePn: string;
   hourlyRateNa: string;
+  withholdingTaxPercent: string;
   graceMinutes: number;
   minOtMinutes: number;
   roundingMinutes: number;
@@ -760,6 +765,7 @@ export interface OvertimePolicyPayload {
   hourlyRateRn: number;
   hourlyRatePn: number;
   hourlyRateNa: number;
+  withholdingTaxPercent: number;
   graceMinutes: number;
   minOtMinutes: number;
   roundingMinutes: number;

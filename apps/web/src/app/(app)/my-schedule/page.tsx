@@ -42,7 +42,7 @@ export default function MySchedulePage() {
         <EmptyState label="ยังไม่มีตารางเวรที่ประกาศใช้สำหรับเดือนนี้" />
       ) : (
         <>
-          <div className="mb-4 grid grid-cols-3 gap-3">
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Card>
               <p className="text-xs text-ink-muted">จำนวนเวรทั้งหมด</p>
               <p className="text-2xl font-semibold">{data.summary.totalShifts}</p>
@@ -50,6 +50,10 @@ export default function MySchedulePage() {
             <Card>
               <p className="text-xs text-ink-muted">ชั่วโมงรวม</p>
               <p className="text-2xl font-semibold">{data.summary.totalHours.toFixed(1)}</p>
+            </Card>
+            <Card>
+              <p className="text-xs text-ink-muted">ลาพักร้อน V (วัน)</p>
+              <p className="text-2xl font-semibold">{data.summary.vacationDays}</p>
             </Card>
             <Card>
               <p className="text-xs text-ink-muted">แยกตามประเภทเวร</p>

@@ -10,7 +10,7 @@ import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Spinn
 
 const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
   SICK: 'ลาป่วย',
-  VACATION: 'ลาพักผ่อน',
+  VACATION: 'ลาพักร้อน',
   PERSONAL: 'ลากิจ',
   EMERGENCY: 'ลาฉุกเฉิน',
   OTHER: 'อื่น ๆ',

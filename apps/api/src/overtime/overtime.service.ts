@@ -217,7 +217,7 @@ export class OvertimeService {
             if (!existing) notifyUserIds.push(user.id);
           }
         }
-        await tx.overtimePeriod.update({ where: { id: period.id }, data: { lastCalculatedAt: calculatedAt } });
+        await tx.overtimePeriod.update({ where: { id: period.id }, data: { lastCalculatedAt: calculatedAt, withholdingTaxPercent: policy.withholdingTaxPercent } });
         return { ...counts, notifyUserIds };
       },
       { timeout: 120_000, maxWait: 10_000 },
@@ -238,9 +238,10 @@ export class OvertimeService {
     return counts;
   }
 
-  private totals(lines: Array<{ plannedMinutes: number; actualMinutes: number; otMinutes: number; otAmount: number | Prisma.Decimal }>) {
+  private totals(lines: Array<{ kind: string; plannedMinutes: number; actualMinutes: number; otMinutes: number; otAmount: number | Prisma.Decimal }>) {
     const sum = (pick: (l: (typeof lines)[number]) => number) => lines.reduce((total, l) => total + pick(l), 0);
-    const planned = sum((l) => l.plannedMinutes);
+    // เวรที่ค้างในวันลาไม่ใช่วันปฏิบัติงาน จึงไม่นับเป็นชั่วโมงตามแผน
+    const planned = sum((l) => (l.kind === 'LEAVE' ? 0 : l.plannedMinutes));
     const actual = sum((l) => l.actualMinutes);
     return {
       plannedHours: hours(planned),

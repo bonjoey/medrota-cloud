@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { dutyFilter, fetchLeaveDays } from '../common/utils/leave-days.util';
+import { monthRange } from '../common/utils/zoned-time.util';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 
 interface ActorContext {
@@ -37,7 +39,7 @@ export class NursePortalService {
       where: { wardId, month, year, status: 'PUBLISHED', hospitalId: actor.hospitalId },
     });
     if (!schedule) {
-      return { schedule: null, assignments: [] };
+      return { schedule: null, assignments: [], vacations: [] };
     }
 
     const assignments = await this.prisma.scheduleAssignment.findMany({
@@ -49,7 +51,16 @@ export class NursePortalService {
       orderBy: [{ date: 'asc' }, { user: { fullName: 'asc' } }],
     });
 
-    return { schedule, assignments };
+    // เพื่อนร่วมงานเห็นเฉพาะลาพักร้อน ลาประเภทอื่นเป็นเรื่องส่วนตัว
+    const range = monthRange(year, month);
+    const leaveDays = await fetchLeaveDays(this.prisma, { primaryWardId: wardId, status: 'ACTIVE' }, range.first, range.next);
+    const onVacation = leaveDays.filter((l) => l.leaveType === 'VACATION');
+    const people = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(onVacation.map((l) => l.userId))] } },
+      select: { id: true, fullName: true, employeeCode: true },
+    });
+    const byId = new Map(people.map((u) => [u.id, u]));
+    return { schedule, assignments, vacations: onVacation.map((l) => ({ date: l.date, user: byId.get(l.userId)! })) };
   }
 
   /** FR-U02: ตารางเวรส่วนตัว + สรุปชั่วโมง/จำนวนเวร */
@@ -60,7 +71,7 @@ export class NursePortalService {
       where: { wardId, month, year, status: 'PUBLISHED', hospitalId: actor.hospitalId },
     });
     if (!schedule) {
-      return { schedule: null, assignments: [], summary: { totalShifts: 0, totalHours: 0, byShiftTypeCode: {} } };
+      return { schedule: null, assignments: [], leaves: [], summary: { totalShifts: 0, totalHours: 0, vacationDays: 0, byShiftTypeCode: {} } };
     }
 
     const assignments = await this.prisma.scheduleAssignment.findMany({
@@ -69,9 +80,13 @@ export class NursePortalService {
       orderBy: { date: 'asc' },
     });
 
+    const range = monthRange(year, month);
+    const leaves = await fetchLeaveDays(this.prisma, { id: actor.userId }, range.first, range.next);
+    const worked = assignments.filter(dutyFilter(leaves));
+
     let totalHours = 0;
     const byShiftTypeCode: Record<string, number> = {};
-    for (const a of assignments) {
+    for (const a of worked) {
       totalHours += computeShiftHours(a.shiftType.startTime, a.shiftType.endTime, a.shiftType.crossesMidnight);
       byShiftTypeCode[a.shiftType.code] = (byShiftTypeCode[a.shiftType.code] ?? 0) + 1;
     }
@@ -79,14 +94,15 @@ export class NursePortalService {
     return {
       schedule,
       assignments,
-      summary: { totalShifts: assignments.length, totalHours, byShiftTypeCode },
+      leaves: leaves.map(({ date, leaveType }) => ({ date, leaveType })),
+      summary: { totalShifts: worked.length, totalHours, vacationDays: leaves.filter((l) => l.leaveType === 'VACATION').length, byShiftTypeCode },
     };
   }
 
   /** FR-U05: Personal Calendar — รูปแบบพร้อมใช้กับ UI Calendar (1 รายการต่อวัน) */
   async getMyCalendar(actor: ActorContext, month: number, year: number) {
-    const { assignments } = await this.getMySchedule(actor, month, year);
-    return assignments.map((a) => ({
+    const { assignments, leaves } = await this.getMySchedule(actor, month, year);
+    const entries = assignments.map((a) => ({
       date: a.date,
       shiftTypeCode: a.shiftType.code,
       shiftTypeName: a.shiftType.name,
@@ -95,7 +111,7 @@ export class NursePortalService {
       endTime: a.shiftType.endTime,
       crossesMidnight: a.shiftType.crossesMidnight,
     }));
-    // หมายเหตุ: วันลา/กิจกรรมแผนกจะรวมเข้ามาใน MVP 3 Sprint 9 เมื่อ LeaveRequest พร้อมใช้งาน
+    return { entries, leaves };
   }
 
   /** ตรวจสิทธิ์ก่อนให้พยาบาลคนอื่นดูตารางของ user_id ที่ไม่ใช่ตนเอง (กัน Data Leak ส่วนบุคคล) */

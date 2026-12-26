@@ -391,6 +391,7 @@ const EMPTY_POLICY = {
   hourlyRateRn: '',
   hourlyRatePn: '',
   hourlyRateNa: '',
+  withholdingTaxPercent: '7',
   graceMinutes: '15',
   minOtMinutes: '30',
   roundingMinutes: '30',
@@ -415,6 +416,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
                 hourlyRateRn: p.hourlyRateRn,
                 hourlyRatePn: p.hourlyRatePn,
                 hourlyRateNa: p.hourlyRateNa,
+                withholdingTaxPercent: p.withholdingTaxPercent,
                 graceMinutes: String(p.graceMinutes),
                 minOtMinutes: String(p.minOtMinutes),
                 roundingMinutes: String(p.roundingMinutes),
@@ -438,6 +440,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         hourlyRateRn: Number(form.hourlyRateRn),
         hourlyRatePn: Number(form.hourlyRatePn),
         hourlyRateNa: Number(form.hourlyRateNa),
+        withholdingTaxPercent: Number(form.withholdingTaxPercent),
         graceMinutes: Number(form.graceMinutes),
         minOtMinutes: Number(form.minOtMinutes),
         roundingMinutes: Number(form.roundingMinutes),
@@ -482,7 +485,8 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
             {numberField('hourlyRatePn', 'PN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRateNa', 'NA (บาท/ชม.)', '0.01', '0.01')}
           </div>
-          <p className="text-sm text-gray-500">ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร</p>
+          <p className="text-sm text-gray-500">ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร ถ้าจ่ายเป็นเวร ให้ใส่อัตราต่อเวรหาร 8</p>
+          {numberField('withholdingTaxPercent', 'ภาษีหัก ณ ที่จ่าย (%)', '0.01')}
           <div className="grid grid-cols-3 items-end gap-3">
             {numberField('graceMinutes', 'ผ่อนผันสาย (นาที)')}
             {numberField('minOtMinutes', 'OT ขั้นต่ำ (นาที)')}

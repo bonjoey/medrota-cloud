@@ -37,6 +37,7 @@ export default function DepartmentSchedulePage() {
     };
   }, [month, year]);
 
+  const vacationKeys = useMemo(() => new Set(data?.vacations.map((v) => `${v.user.id}_${v.date}`)), [data]);
   const { people, cells, shiftTypes } = useMemo(() => {
     const persons = new Map<string, RosterPerson>();
     const map = new Map<string, RosterShift[]>();
@@ -47,6 +48,7 @@ export default function DepartmentSchedulePage() {
       map.set(key, [...(map.get(key) ?? []), { id: a.id, shift: a.shiftType, overtime: a.isOvertime }]);
       types.set(a.shiftType.id, a.shiftType);
     });
+    data?.vacations.forEach((v) => persons.set(v.user.id, { id: v.user.id, name: v.user.fullName, sub: v.user.employeeCode }));
     return {
       people: [...persons.values()].sort((a, b) => a.name.localeCompare(b.name, 'th')),
       cells: map,
@@ -97,7 +99,7 @@ export default function DepartmentSchedulePage() {
             view={view}
             shiftFilter={shiftFilter}
             emptyLabel="ไม่มีเวรในเดือนนี้"
-            cellOf={(id, date) => ({ shifts: cells.get(`${id}_${date}`), off: true })}
+            cellOf={(id, date) => ({ shifts: cells.get(`${id}_${date}`), off: true, leave: vacationKeys.has(`${id}_${date}`) ? 'VACATION' : undefined })}
             onCellClick={(person, date, anchor) => cells.has(`${person.id}_${date}`) && setOpen({ person, date, anchor })}
           />
           <div className="mt-4">

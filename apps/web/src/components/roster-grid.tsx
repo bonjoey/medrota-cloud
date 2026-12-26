@@ -2,7 +2,7 @@
 
 import { ChevronLeftIcon, ChevronRightIcon, CalendarDaysIcon } from '@heroicons/react/24/outline';
 import type { ShiftType } from '@/lib/api-client';
-import { LEAVE_STYLE, OFF_STYLE, OVERTIME_TEXT, formatShiftTime, styleOfShift } from '@/lib/shift-style';
+import { LEAVE_STYLE, OFF_STYLE, OVERTIME_TEXT, VACATION_STYLE, formatShiftTime, styleOfShift } from '@/lib/shift-style';
 import { THAI_MONTHS } from '@/lib/overtime-format';
 import { Avatar, FilterSelect, Segmented } from '@/components/ui';
 
@@ -21,7 +21,8 @@ export interface RosterShift {
 export interface RosterCell {
   /** เวรของวันนั้น เรียงเช้า บ่าย ดึก (หนึ่งคนขึ้นได้หลายเวร) */
   shifts?: RosterShift[];
-  onLeave?: boolean;
+  /** ลาที่อนุมัติแล้ว: V = ลาพักร้อน แสดงคู่กับเวรในวันเดียวกันได้ */
+  leave?: 'VACATION' | 'OTHER';
   /** วันว่างของคนที่จัดเวรแล้ว */
   off?: boolean;
   /** รหัสเวรที่ AI เสนอแต่ยังไม่บันทึก */
@@ -202,15 +203,13 @@ export function RosterGrid({
               {days.map((d) => {
                 const cell = cellOf(p.id, d);
                 const shifts = cell.proposed ? [{ id: 'proposed', shift: cell.proposed, overtime: false }] : (cell.shifts ?? []);
-                const empty = cell.onLeave ? LEAVE_STYLE : cell.off ? OFF_STYLE : null;
-                const strips = shifts.length
-                  ? shifts.map((s) => ({ key: s.id, style: styleOfShift(s.shift), name: s.shift.name, overtime: s.overtime, dimmed: shiftFilter !== '' && s.shift.id !== shiftFilter }))
-                  : empty
-                    ? [{ key: 'empty', style: empty, name: empty.label, overtime: false, dimmed: shiftFilter !== '' }]
-                    : [];
+                const leave = cell.leave && (cell.leave === 'VACATION' ? VACATION_STYLE : LEAVE_STYLE);
+                const plain = (style: typeof OFF_STYLE) => ({ key: style.label, style, name: style.label, overtime: false, dimmed: shiftFilter !== '' });
+                const working = shifts.map((s) => ({ key: s.id, style: styleOfShift(s.shift), name: s.shift.name, overtime: s.overtime, dimmed: shiftFilter !== '' && s.shift.id !== shiftFilter }));
+                const strips = [...(leave ? [plain(leave)] : []), ...working, ...(!leave && !shifts.length && cell.off ? [plain(OFF_STYLE)] : [])];
                 const label =
-                  shifts.map((s) => `${s.shift.name}${s.overtime ? ' (OT)' : ''} ${formatShiftTime(s.shift)}`).join(' + ') ||
-                  (cell.onLeave ? 'ลา (อนุมัติแล้ว)' : cell.off ? 'วันหยุด' : 'ยังไม่มีเวร');
+                  [...(leave ? [leave.label] : []), ...shifts.map((s) => `${s.shift.name}${s.overtime ? ' (OT)' : ''} ${formatShiftTime(s.shift)}`)].join(' + ') ||
+                  (cell.off ? 'วันหยุด' : 'ยังไม่มีเวร');
                 return (
                   <td
                     key={d}
@@ -279,9 +278,10 @@ export function ShiftLegend({ shiftTypes, draggable = false, showLeave = true }:
           </li>
         );
       })}
-      {[OFF_STYLE, ...(showLeave ? [LEAVE_STYLE] : [])].map((c) => (
+      {[OFF_STYLE, VACATION_STYLE, ...(showLeave ? [LEAVE_STYLE] : [])].map((c) => (
         <li key={c.label} className="flex min-w-[80px] items-center rounded border-l-[3px] px-2 py-1 text-base" style={{ background: c.bg, borderColor: c.bar, color: c.text }}>
           {c.label}
+          {c === VACATION_STYLE && <span className="ml-1 text-sm">(V)</span>}
         </li>
       ))}
       <li className="flex min-w-[80px] items-center gap-2 rounded border border-[#E0E0E0] px-2 py-1 text-base">
