@@ -4,7 +4,7 @@
  *   node dist-demo/prisma/import-ward-month.js <ไฟล์.real.json> --wipe
  *
  * ไฟล์มีชื่อบุคคลจริง ห้ามใส่ใน Git (.gitignore กัน *.real.json ไว้แล้ว)
- * รหัสในช่อง: c b d = เช้า บ่าย ดึก, C B D = เวรนั้นเป็น OT, Cc = เช้าปกติที่นับ OT เพิ่ม (ช่องนับ 1 เวร), V = ลาพักผ่อน, O = หยุด, w = วิชาการ (ไม่เก็บ)
+ * รหัสในช่อง: c b d = เช้า บ่าย ดึก, C B D = เวรนั้นเป็น OT, Cc = เช้าปกติที่นับ OT เพิ่ม (ช่องนับ 1 เวร), V = ลาพักผ่อน, O = หยุด (รวมลาวิชาการ "ชว" ในใบจริง)
  * ล้างและใส่ใน transaction เดียว ถ้าใส่ไม่สำเร็จข้อมูลเดิมยังอยู่ครบ
  */
 import { readFileSync } from 'fs';
@@ -87,7 +87,7 @@ async function load(tx: Prisma.TransactionClient, data: WardMonth, password: str
     });
     for (const [i, cell] of person.days.entries()) {
       const key = shiftDateKey(firstDay, i);
-      if (!/^(O|V?[cbdCBD]*w?[cbdCBD]*)$/.test(cell) || cell === '') throw new Error(`${person.code} วันที่ ${i + 1}: อ่านรหัส "${cell}" ไม่ได้`);
+      if (!/^(O|V?[cbdCBD]*)$/.test(cell) || cell === '') throw new Error(`${person.code} วันที่ ${i + 1}: อ่านรหัส "${cell}" ไม่ได้`);
       if (cell.includes('V')) {
         total.leave += 1;
         await tx.leaveRequest.create({
