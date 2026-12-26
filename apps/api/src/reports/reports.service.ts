@@ -17,7 +17,7 @@ interface ActorContext {
   wardId?: string | null;
 }
 
-const OVERTIME_RED = '#DC2626';
+const OVERTIME_RED = '#C00000';
 const SHIFT_HOURS = 8;
 const WEEKDAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 

@@ -34,7 +34,7 @@ export const VACATION_STYLE: CellStyle = { label: 'ลาพักร้อน',
 export const LEAVE_STYLE: CellStyle = { label: 'ลาอื่น', letter: 'ลา', bg: '#E5E7EB', bar: '#6B7280', text: '#374151', chart: '#6B7280' };
 
 /** ตัวอักษรของเวรที่เป็น OT ใช้สีเดียวกันทุกประเภทเวร */
-export const OVERTIME_TEXT = '#0000FF';
+export const OVERTIME_TEXT = '#C00000';
 
 export const styleOfShift = (s: Pick<ShiftType, 'startTime'>) => SHIFT_STYLE[shiftKindOf(s.startTime)];
 export const formatShiftTime = (s: Pick<ShiftType, 'startTime' | 'endTime'>) => `${s.startTime} น. - ${s.endTime} น.`;
