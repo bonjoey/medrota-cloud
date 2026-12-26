@@ -15,7 +15,7 @@ export interface RosterPerson {
 export interface RosterShift {
   id: string;
   shift: ShiftType;
-  /** เวร OT แสดงตัวอักษรสีน้ำเงิน */
+  /** เวร OT แสดงตัวอักษรสีแดง */
   overtime: boolean;
 }
 export interface RosterCell {

@@ -1205,7 +1205,7 @@ def _(t):
 
 
 # ---------- เวร OT ----------
-BLUE = 'rgb(0, 0, 255)'
+OT_RED = 'rgb(192, 0, 0)'
 
 
 def cell(g, name, day):
@@ -1239,14 +1239,14 @@ def _(t):
     log = g.locator('main ul.space-y-2 > li').first
     log.wait_for()
     t.shot(log)
-    assert before[1] != BLUE and after == saved == ['บ', BLUE], (before, after, saved)
+    assert before[1] != OT_RED and after == saved == ['บ', OT_RED], (before, after, saved)
     assert 'เวรบ่าย → เวรบ่าย (OT)' in log.inner_text(), log.inner_text()
     open_schedule(t, MED1)
     nm = names(t)['MED1-10']
-    blue = {letter(g, n, d)[0] for (n, d) in shifts_only(grid(g)) if n == nm and letter(g, n, d)[1] == BLUE}
+    blue = {letter(g, n, d)[0] for (n, d) in shifts_only(grid(g)) if n == nm and letter(g, n, d)[1] == OT_RED}
     t.shot(cell(g, nm, 1))
     assert blue == {'ช', 'บ', 'ด'}, blue
-    return f'ติ๊ก OT ให้ {name} วันที่ 5 แล้วตัวอักษร บ เป็นสีน้ำเงิน ยังอยู่หลังโหลดใหม่ และอยู่ในประวัติ / อายุรกรรม 1 เห็น ช บ ด สีน้ำเงินครบ'
+    return f'ติ๊ก OT ให้ {name} วันที่ 5 แล้วตัวอักษร บ เป็นสีแดง ยังอยู่หลังโหลดใหม่ และอยู่ในประวัติ / อายุรกรรม 1 เห็น ช บ ด สีแดงครบ'
 
 
 @test(60, A)
@@ -1321,7 +1321,7 @@ def _(t):
     cell(g, name, day).wait_for()
     got = strips(g, name, day)
     t.shot(cell(g, name, day))
-    assert [x[0] for x in got] == ['ช', 'บ', 'ด'] and got[0][1] != BLUE and got[1][1] == got[2][1] == BLUE, got
+    assert [x[0] for x in got] == ['ช', 'บ', 'ด'] and got[0][1] != OT_RED and got[1][1] == got[2][1] == OT_RED, got
     three = [v for v in check_rules(g) if 'ต่อเนื่อง' in v]
     assert three == base, three
     set_shift(g, name, day + 1, 'เวรเช้า')
@@ -1345,7 +1345,7 @@ def _(t):
     nm = names(t)['MED1-10']
     g = open_schedule(t, MED1)
     days = {d for (n, d) in shifts_only(grid(g)) if n == nm}
-    normal = {d for d in days if any(x[1] != BLUE for x in strips(g, nm, d))}
+    normal = {d for d in days if any(x[1] != OT_RED for x in strips(g, nm, d))}
     ot_only = days - normal
     double = [d for d in days if len(strips(g, nm, d)) > 1]
     text = lambda p: subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout

@@ -175,7 +175,7 @@ async function build(tx: Prisma.TransactionClient, todayKey: string) {
     },
   });
 
-  // เวร OT: เดือนถัดไปครบ 3 ประเภทเวรให้เห็นตัวอักษรสีน้ำเงิน และเดือนก่อน 1 เวรให้เห็นผลคำนวณ
+  // เวร OT: เดือนถัดไปครบ 3 ประเภทเวรให้เห็นตัวอักษรสีแดง และเดือนก่อน 1 เวรให้เห็นผลคำนวณ
   const overtimeNurse = byCode.get('MED1-10')!;
   for (const code of ['MORNING', 'AFTERNOON', 'NIGHT']) {
     const target = med1Roster.find((s) => s.userId === overtimeNurse.id && s.code === code);
