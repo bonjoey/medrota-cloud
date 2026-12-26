@@ -45,7 +45,10 @@ export async function presentChangeLogs(prisma: PrismaService, hospitalId: strin
     switch (l.changeType) {
       case 'MANUAL_EDIT': {
         const slot = (after ?? before) as ShiftSnapshot | null;
-        return [`${person(slot?.userId)} วันที่ ${day(slot)}: ${shift(before as ShiftSnapshot | null)} → ${shift(after as ShiftSnapshot | null)}`];
+        const who = `${person(slot?.userId)} วันที่ ${day(slot)}`;
+        if (!before) return [`${who}: เพิ่ม${shift(after as ShiftSnapshot)}`];
+        if (!after) return [`${who}: เอา${shift(before as ShiftSnapshot)}ออก`];
+        return [`${who}: ${shift(before as ShiftSnapshot)} → ${shift(after as ShiftSnapshot)}`];
       }
       case 'STATUS_CHANGE':
         return [`เปลี่ยนสถานะ: ${STATUS_LABELS[String(before?.status)] ?? '-'} → ${STATUS_LABELS[String(after?.status)] ?? '-'}`];

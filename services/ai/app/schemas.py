@@ -130,6 +130,8 @@ class ConflictCheckRequest(BaseModel):
     month: int = Field(ge=1, le=12)
     year: int
     assignments: list[ConflictCheckAssignment]
+    # เวรของคนเดียวกันช่วงวันก่อน/หลังเดือน ใช้นับเวรต่อเนื่องข้ามเดือนเท่านั้น
+    adjacent_assignments: list[ConflictCheckAssignment] = []
     shift_types: list[dict[str, Any]]
     rules: list[SchedulingRule]
     approved_leaves: list[dict[str, Any]] = []

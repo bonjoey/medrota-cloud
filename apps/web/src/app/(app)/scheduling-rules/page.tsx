@@ -14,12 +14,13 @@ import {
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 /** ต้องตรงกับ apps/api/src/common/constants/rule-keys.ts เป๊ะ ๆ (ADR-0002) */
-const HARD_RULE_KEYS = ['MIN_STAFF_PER_SHIFT', 'MAX_CONSECUTIVE_NIGHT_SHIFTS', 'MIN_REST_HOURS', 'APPROVED_LEAVE_BLOCK'] as const;
+const HARD_RULE_KEYS = ['MIN_STAFF_PER_SHIFT', 'MAX_CONSECUTIVE_NIGHT_SHIFTS', 'MAX_CONSECUTIVE_SHIFTS', 'MIN_REST_HOURS', 'APPROVED_LEAVE_BLOCK'] as const;
 const SOFT_RULE_KEYS = ['NIGHT_SHIFT_FAIRNESS', 'HOLIDAY_SHIFT_FAIRNESS', 'SHIFT_PATTERN_CONTINUITY', 'PERSONAL_PREFERENCE'] as const;
 
 const RULE_LABELS: Record<string, string> = {
   MIN_STAFF_PER_SHIFT: 'จำนวนเจ้าหน้าที่ขั้นต่ำต่อเวร',
   MAX_CONSECUTIVE_NIGHT_SHIFTS: 'จำนวนเวรดึกต่อเนื่องสูงสุด',
+  MAX_CONSECUTIVE_SHIFTS: 'จำนวนเวรที่ขึ้นติดกันโดยไม่พักสูงสุด',
   MIN_REST_HOURS: 'ห้ามขึ้นเวรต่อกันโดยพักไม่พอ',
   APPROVED_LEAVE_BLOCK: 'ห้ามจัดเวรช่วงที่มีใบลาอนุมัติแล้ว',
   NIGHT_SHIFT_FAIRNESS: 'ความเป็นธรรมของเวรดึก',
@@ -35,6 +36,7 @@ interface FormState {
   shiftCode: string;
   min: string;
   maxConsecutiveDays: string;
+  maxShifts: string;
   weight: string;
   isActive: boolean;
 }
@@ -46,6 +48,7 @@ const emptyForm: FormState = {
   shiftCode: '',
   min: '1',
   maxConsecutiveDays: '3',
+  maxShifts: '3',
   weight: '5',
   isActive: true,
 };
@@ -54,6 +57,7 @@ function buildParameters(form: FormState): Record<string, unknown> {
   if (form.ruleKey === 'MIN_STAFF_PER_SHIFT') return { shiftCode: form.shiftCode, min: Number(form.min) };
   if (form.ruleKey === 'MAX_CONSECUTIVE_NIGHT_SHIFTS')
     return { shiftCode: form.shiftCode || undefined, maxConsecutiveDays: Number(form.maxConsecutiveDays) };
+  if (form.ruleKey === 'MAX_CONSECUTIVE_SHIFTS') return { maxShifts: Number(form.maxShifts) };
   return {};
 }
 
@@ -107,6 +111,7 @@ export default function SchedulingRulesPage() {
       shiftCode: typeof p.shiftCode === 'string' ? p.shiftCode : '',
       min: typeof p.min === 'number' ? String(p.min) : '1',
       maxConsecutiveDays: typeof p.maxConsecutiveDays === 'number' ? String(p.maxConsecutiveDays) : '3',
+      maxShifts: typeof p.maxShifts === 'number' ? String(p.maxShifts) : '3',
       weight: r.weight != null ? String(r.weight) : '5',
       isActive: r.isActive,
     });
@@ -309,6 +314,20 @@ export default function SchedulingRulesPage() {
                   />
                 </Field>
               </>
+            )}
+
+            {form.ruleKey === 'MAX_CONSECUTIVE_SHIFTS' && (
+              <Field label="จำนวนเวรติดกันสูงสุด">
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  className={inputClass}
+                  value={form.maxShifts}
+                  onChange={(e) => setForm({ ...form, maxShifts: e.target.value })}
+                />
+                <p className="mt-1 text-sm text-ink-muted">ถ้าไม่ตั้งกฎนี้ ระบบใช้ 3 เวรเสมอ</p>
+              </Field>
             )}
 
             {form.ruleType === 'SOFT' && (

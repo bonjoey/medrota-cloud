@@ -427,7 +427,7 @@ def _(t):
     logs = [x.replace('\n', ' ') for x in item.all_inner_texts()]
     who = names(t)['UAT-ADMIN']
     assert all(who in x for x in logs), logs
-    assert any('ธิดา มั่นคง วันที่ 13 ม.ค.: เวรดึก → ไม่มีเวร' in x for x in logs), logs
+    assert any('ธิดา มั่นคง วันที่ 13 ม.ค.: เอาเวรดึกออก' in x for x in logs), logs
     assert any('รอตรวจทาน → ร่าง' in x for x in logs), logs
     return ' / '.join(logs[:3])
 
@@ -1288,6 +1288,88 @@ def _(t):
         assert not miss, (ward, miss, text[-900:])
     assert set(said.values()) == {4}, said
     return 'รายงานมีผู้ลงนาม 4 ช่อง ช่อง 1–2 เปลี่ยนตามหอ ช่อง 3–4 ใช้ค่าจากตั้งค่าโรงพยาบาล'
+
+
+# ---------- หลายเวรในวันเดียว ----------
+def strips(g, name, day):
+    """[(ตัวอักษร, สี)] ของทุกเวรในช่องนั้น"""
+    return [tuple(x) for x in cell(g, name, day).locator(':scope > span').evaluate_all('els => els.map(e => [e.innerText.trim(), getComputedStyle(e).color])')]
+
+
+def add_shift(g, name, day, shift):
+    cell(g, name, day).click()
+    btn(g.locator('[aria-label="รายละเอียดเวร"]'), 'เพิ่มเวรในวันนี้').click()
+    ed = g.locator('[aria-label="เพิ่มเวร"]')
+    btn(ed, shift).click()
+    assert ed.get_by_label('OT', exact=True).is_checked(), 'เวรที่เพิ่มต้องติ๊ก OT ให้ก่อน'
+    return ed
+
+
+@test(62, A)
+def _(t):
+    g = open_schedule(t, MED2)
+    base = [v for v in check_rules(g) if 'ต่อเนื่อง' in v]
+    c = shifts_only(grid(g))
+    name, day = next((n, d) for (n, d), s in c.items() if s == 'เวรเช้า' and 2 < d < 28 and not any((n, x) in c for x in (d - 1, d + 1)))
+    for shift in ('เวรบ่าย', 'เวรดึก'):
+        ed = add_shift(g, name, day, shift)
+        t.shot()
+        btn(ed, 'บันทึก 1 วัน').click()
+        ed.wait_for(state='detached')
+        g.wait_for_load_state('networkidle')
+    g.reload()
+    cell(g, name, day).wait_for()
+    got = strips(g, name, day)
+    t.shot(cell(g, name, day))
+    assert [x[0] for x in got] == ['ช', 'บ', 'ด'] and got[0][1] != BLUE and got[1][1] == got[2][1] == BLUE, got
+    three = [v for v in check_rules(g) if 'ต่อเนื่อง' in v]
+    assert three == base, three
+    set_shift(g, name, day + 1, 'เวรเช้า')
+    four = [v for v in check_rules(g) if f'{name} ขึ้นเวรต่อเนื่อง 4 เวร' in v]
+    t.shot()
+    assert len(four) == 1, four
+    set_shift(g, name, day + 1, 'วันหยุด')
+    cell(g, name, day).click()
+    g.get_by_label('ลบเวรดึก').click()
+    g.wait_for_load_state('networkidle')
+    g.wait_for_timeout(500)
+    left = strips(g, name, day)
+    assert [x[0] for x in left] == ['ช', 'บ'], left
+    return f'{name} วันที่ {day}: เพิ่มบ่ายและดึกเป็น OT ได้ (3 เวรต่อกันไม่ผิดกฎ) เพิ่มเวรเช้าวันถัดไปเป็นเวรที่ 4 แล้วขึ้น "{four[0]}" / ลบเฉพาะเวรดึกได้'
+
+
+@test(63, A)
+def _(t):
+    import openpyxl
+    g = open_schedule(t, MED1)
+    nm = names(t)['MED1-10']
+    g = open_schedule(t, MED1)
+    days = {d for (n, d) in shifts_only(grid(g)) if n == nm}
+    normal = {d for d in days if any(x[1] != BLUE for x in strips(g, nm, d))}
+    ot_only = days - normal
+    double = [d for d in days if len(strips(g, nm, d)) > 1]
+    text = lambda p: subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout
+    p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'work-report.pdf')
+    work = text(p)
+    pdf_ok(t, p, ['ลงชื่อ'])
+    x = save(t, lambda: btn(g, 'ส่งออก Excel').click(), 'work-report.xlsx')
+    ws = openpyxl.load_workbook(x).active
+    row = next([c.value for c in r] for r in ws.iter_rows() if r[1].value == nm)
+    filled = {i - 1 for i, v in enumerate(row) if 2 <= i < len(row) - 2 and v}
+    assert ot_only and double, (ot_only, double)
+    assert filled == normal and not any('OT' in str(v) for v in row), (filled, normal)
+    assert '*' not in work and 'OT' not in work and 'หมายถึง' not in work, work[-600:]
+    g = t.open('/reports/overtime-claim')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_label('หน่วยงาน').select_option(label=MED1)
+    b = g.locator('main').get_by_text('ดาวน์โหลด PDF')
+    b.wait_for()
+    g.wait_for_timeout(1500)
+    q = save(t, lambda: b.click(), 'ot-report.pdf')
+    pdf_ok(t, q, ['อายุรกรรม', 'ล่วงเวลา'])
+    claim = text(q)
+    assert '*' not in claim and ' ช ' not in claim, claim[-600:]
+    return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT มีเฉพาะชั่วโมงและเงิน OT'
 
 
 def main():

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, nursePortalApi, type DepartmentScheduleResponse, type ShiftType } from '@/lib/api-client';
 import { sortShiftTypes } from '@/lib/shift-style';
 import { Alert, EmptyState, Spinner } from '@/components/ui';
-import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterView } from '@/components/roster-grid';
+import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard } from '@/components/shift-popover';
 
 const parse = (key: string) => {
@@ -37,17 +37,14 @@ export default function DepartmentSchedulePage() {
     };
   }, [month, year]);
 
-  const overtimeCells = useMemo(
-    () => new Set(data?.assignments.filter((a) => a.isOvertime).map((a) => `${a.userId}_${a.date.slice(0, 10)}`)),
-    [data],
-  );
   const { people, cells, shiftTypes } = useMemo(() => {
     const persons = new Map<string, RosterPerson>();
-    const map = new Map<string, ShiftType>();
+    const map = new Map<string, RosterShift[]>();
     const types = new Map<string, ShiftType>();
-    data?.assignments.forEach((a) => {
+    sortShiftTypes(data?.assignments.map((a) => ({ ...a, startTime: a.shiftType.startTime })) ?? []).forEach((a) => {
       persons.set(a.userId, { id: a.userId, name: a.user.fullName, sub: a.user.employeeCode });
-      map.set(`${a.userId}_${a.date.slice(0, 10)}`, a.shiftType);
+      const key = `${a.userId}_${a.date.slice(0, 10)}`;
+      map.set(key, [...(map.get(key) ?? []), { id: a.id, shift: a.shiftType, overtime: a.isOvertime }]);
       types.set(a.shiftType.id, a.shiftType);
     });
     return {
@@ -72,7 +69,7 @@ export default function DepartmentSchedulePage() {
     setPeriod(now);
     setWeekIndex(weeksOfMonth(now.year, now.month).findIndex((w) => w.includes(todayKey())));
   }
-  const openShift = open && cells.get(`${open.person.id}_${open.date}`);
+  const openShifts = open && cells.get(`${open.person.id}_${open.date}`);
 
   return (
     <div>
@@ -100,7 +97,7 @@ export default function DepartmentSchedulePage() {
             view={view}
             shiftFilter={shiftFilter}
             emptyLabel="ไม่มีเวรในเดือนนี้"
-            cellOf={(id, date) => ({ shift: cells.get(`${id}_${date}`), off: true, overtime: overtimeCells.has(`${id}_${date}`) })}
+            cellOf={(id, date) => ({ shifts: cells.get(`${id}_${date}`), off: true })}
             onCellClick={(person, date, anchor) => cells.has(`${person.id}_${date}`) && setOpen({ person, date, anchor })}
           />
           <div className="mt-4">
@@ -108,9 +105,9 @@ export default function DepartmentSchedulePage() {
           </div>
         </>
       )}
-      {open && openShift && (
+      {open && openShifts && (
         <Popover key={`${open.person.id}${open.date}`} anchor={open.anchor} label="รายละเอียดเวร" onClose={close}>
-          <ShiftCard person={open.person} date={open.date} shift={openShift} overtime={overtimeCells.has(`${open.person.id}_${open.date}`)} onClose={close} />
+          <ShiftCard person={open.person} date={open.date} shifts={openShifts} onClose={close} />
         </Popover>
       )}
     </div>

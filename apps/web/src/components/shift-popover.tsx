@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarIcon, ClockIcon, DocumentDuplicateIcon, PencilSquareIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { CalendarIcon, ClockIcon, DocumentDuplicateIcon, PencilSquareIcon, PlusIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import type { ShiftType } from '@/lib/api-client';
 import { OFF_STYLE, formatShiftTime, OVERTIME_TEXT, styleOfShift } from '@/lib/shift-style';
-import { dateKey, weekdayOf, type RosterPerson } from '@/components/roster-grid';
+import { dateKey, weekdayOf, type RosterPerson, type RosterShift } from '@/components/roster-grid';
 import { Avatar } from '@/components/ui';
 
 const formatDate = (key: string) =>
@@ -62,37 +62,27 @@ export function ShiftCard({
   person,
   position,
   date,
-  shift,
-  overtime = false,
+  shifts,
   wardName,
   onEdit,
   onDelete,
+  onAdd,
   onClose,
 }: {
   person: RosterPerson;
   position?: string;
   date: string;
-  shift: ShiftType;
-  overtime?: boolean;
+  shifts: RosterShift[];
   wardName?: string;
-  onEdit?: () => void;
-  onDelete?: () => void;
+  onEdit?: (id: string) => void;
+  onDelete?: (id: string) => void;
+  onAdd?: () => void;
   onClose: () => void;
 }) {
-  const c = styleOfShift(shift);
+  const which = (s: RosterShift) => (shifts.length > 1 ? s.shift.name : 'เวรนี้');
   return (
     <div className="p-3">
       <div className="flex justify-end gap-1">
-        {onDelete && (
-          <button className={iconButton} onClick={onDelete} aria-label="ลบเวรนี้">
-            <TrashIcon className="h-5 w-5" />
-          </button>
-        )}
-        {onEdit && (
-          <button className={iconButton} onClick={onEdit} aria-label="แก้ไขเวรนี้">
-            <PencilSquareIcon className="h-5 w-5" />
-          </button>
-        )}
         <button className={iconButton} onClick={onClose} aria-label="ปิด">
           <XMarkIcon className="h-5 w-5" />
         </button>
@@ -104,17 +94,43 @@ export function ShiftCard({
           <p className="text-sm text-ink-muted">{position ?? person.sub}</p>
         </div>
       </div>
-      <p className="mt-3 text-base">
-        {shift.name}
-        {overtime && <span className="font-bold" style={{ color: OVERTIME_TEXT }}> (OT)</span>}
-        {wardName && <span className="text-ink-muted"> · {wardName}</span>}
-      </p>
-      <p className="mt-2 inline-block rounded-lg border px-3 py-1 text-sm font-medium" style={{ background: c.bg, borderColor: c.bar, color: c.text }}>
-        {formatShiftTime(shift)}
-      </p>
+      {wardName && <p className="mt-2 text-sm text-ink-muted">{wardName}</p>}
+      <ul className="mt-2 space-y-2">
+        {shifts.map((s) => {
+          const c = styleOfShift(s.shift);
+          return (
+            <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5" style={{ background: c.bg, borderColor: c.bar, color: c.text }}>
+              <span>
+                <span className="block text-base">
+                  {s.shift.name}
+                  {s.overtime && <span className="font-bold" style={{ color: OVERTIME_TEXT }}> (OT)</span>}
+                </span>
+                <span className="block text-sm font-medium">{formatShiftTime(s.shift)}</span>
+              </span>
+              <span className="flex shrink-0">
+                {onEdit && (
+                  <button className={iconButton} onClick={() => onEdit(s.id)} aria-label={`แก้ไข${which(s)}`}>
+                    <PencilSquareIcon className="h-5 w-5" />
+                  </button>
+                )}
+                {onDelete && (
+                  <button className={iconButton} onClick={() => onDelete(s.id)} aria-label={`ลบ${which(s)}`}>
+                    <TrashIcon className="h-5 w-5" />
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
       <p className="mt-2 flex items-center gap-2 text-sm font-medium">
         <CalendarIcon className="h-4 w-4" /> {formatDate(date)}
       </p>
+      {onAdd && (
+        <button type="button" onClick={onAdd} className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg border border-brand px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand-mist">
+          <PlusIcon className="h-4 w-4" /> เพิ่มเวรในวันนี้
+        </button>
+      )}
     </div>
   );
 }
@@ -122,12 +138,13 @@ export function ShiftCard({
 const HEADERS = ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'];
 type Repeat = 'none' | 'daily' | 'weekly';
 
-/** กำหนดเวรให้คนเดียวหลายวันพร้อมกัน เลือก "วันหยุด" เพื่อเอาเวรออก */
+/** กำหนดเวรให้คนเดียวหลายวันพร้อมกัน เลือก "วันหยุด" เพื่อเอาเวรออก ส่วน taken = เพิ่มเวรในวันที่มีเวรอยู่แล้ว (ติ๊ก OT ให้ก่อน) */
 export function ShiftEditor({
   person,
   date,
   current,
   currentOvertime = false,
+  taken,
   shiftTypes,
   occupied,
   onSave,
@@ -137,6 +154,8 @@ export function ShiftEditor({
   date: string;
   current?: ShiftType;
   currentOvertime?: boolean;
+  /** รหัสประเภทเวรที่วันนั้นมีอยู่แล้ว */
+  taken?: string[];
   shiftTypes: ShiftType[];
   /** วันที่คนนี้มีเวรอยู่แล้ว */
   occupied: Set<string>;
@@ -146,15 +165,17 @@ export function ShiftEditor({
   const [year, month] = date.split('-').map(Number);
   const last = new Date(year, month, 0).getDate();
   const all = Array.from({ length: last }, (_, i) => dateKey(year, month, i + 1));
-  const [shiftId, setShiftId] = useState<string | null>(current?.id ?? shiftTypes[0]?.id ?? null);
+  const adding = taken !== undefined;
+  const choices = shiftTypes.filter((s) => !taken?.includes(s.id));
+  const [shiftId, setShiftId] = useState<string | null>(current?.id ?? choices[0]?.id ?? null);
   const [dates, setDates] = useState<Set<string>>(() => new Set([date]));
   const [repeat, setRepeat] = useState<Repeat>('none');
-  const [overtime, setOvertime] = useState(currentOvertime);
+  const [overtime, setOvertime] = useState(currentOvertime || adding);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shift = shiftTypes.find((s) => s.id === shiftId);
   const blanks = (weekdayOf(all[0]) + 6) % 7;
-  const replaced = [...dates].filter((d) => occupied.has(d) && d !== date).length;
+  const replaced = adding ? 0 : [...dates].filter((d) => occupied.has(d) && d !== date).length;
 
   function applyRepeat(mode: Repeat) {
     setRepeat(mode);
@@ -186,7 +207,7 @@ export function ShiftEditor({
   return (
     <div className="p-4">
       <div className="flex items-start justify-between gap-2">
-        <p className="text-lg text-ink">{shift ? `${shift.name} ${formatShiftTime(shift)}` : 'วันหยุด'}</p>
+        <p className="text-lg text-ink">{adding && 'เพิ่ม'}{shift ? `${shift.name} ${formatShiftTime(shift)}` : 'วันหยุด'}</p>
         <button className={iconButton} onClick={onClose} aria-label="ปิด">
           <XMarkIcon className="h-5 w-5" />
         </button>
@@ -200,14 +221,16 @@ export function ShiftEditor({
       <div className="mt-3 flex gap-2">
         <ClockIcon className="mt-1 h-5 w-5 shrink-0 text-ink-muted" />
         <div className="flex flex-wrap gap-1.5">
-          {shiftTypes.map((s) => (
+          {choices.map((s) => (
             <button key={s.id} {...chip(shiftId === s.id, styleOfShift(s))} onClick={() => setShiftId(s.id)}>
               {s.name}
             </button>
           ))}
-          <button {...chip(shiftId === null, OFF_STYLE)} onClick={() => setShiftId(null)}>
-            วันหยุด
-          </button>
+          {!adding && (
+            <button {...chip(shiftId === null, OFF_STYLE)} onClick={() => setShiftId(null)}>
+              วันหยุด
+            </button>
+          )}
         </div>
       </div>
 
@@ -267,6 +290,7 @@ export function ShiftEditor({
       </div>
       {overtime && shiftId !== null && <p className="mt-1 text-xs text-ink-muted">ชั่วโมงที่ทำจริงทั้งเวรจะนับเป็น OT</p>}
 
+      {adding && <p className="mt-1 text-xs text-ink-muted">ขึ้นเวรต่อเนื่องกันได้ไม่เกินที่กฎการจัดเวรกำหนด (ปกติ 3 เวร)</p>}
       {replaced > 0 && <p className="mt-2 text-sm text-[#8A4B08]">จะแทนที่เวรเดิมอีก {replaced} วัน</p>}
       {error && <p className="mt-2 text-sm text-risk-critical">{error}</p>}
       <div className="mt-3 flex justify-end gap-2">

@@ -342,8 +342,8 @@ model ScheduleAssignment {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // ห้ามมอบหมายเวรซ้อนทับ (Hard Constraint สำคัญที่สุด) — บังคับระดับ DB ด้วย
-  @@unique([userId, date])
+  // ขึ้นหลายเวรในวันเดียวได้ แต่เวรเดียวกันซ้ำไม่ได้ (เวลาทับกันและเวรต่อเนื่องตรวจที่ services/ai)
+  @@unique([userId, date, shiftTypeId])
   @@map("schedule_assignments")
 }
 

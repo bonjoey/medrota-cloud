@@ -12,16 +12,21 @@ export interface RosterPerson {
   name: string;
   sub: string;
 }
+export interface RosterShift {
+  id: string;
+  shift: ShiftType;
+  /** เวร OT แสดงตัวอักษรสีน้ำเงิน */
+  overtime: boolean;
+}
 export interface RosterCell {
-  shift?: ShiftType;
+  /** เวรของวันนั้น เรียงเช้า บ่าย ดึก (หนึ่งคนขึ้นได้หลายเวร) */
+  shifts?: RosterShift[];
   onLeave?: boolean;
   /** วันว่างของคนที่จัดเวรแล้ว */
   off?: boolean;
   /** รหัสเวรที่ AI เสนอแต่ยังไม่บันทึก */
   proposed?: ShiftType;
   violation?: boolean;
-  /** เวร OT แสดงตัวอักษรสีน้ำเงิน */
-  overtime?: boolean;
 }
 
 const WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'];
@@ -196,11 +201,16 @@ export function RosterGrid({
               </th>
               {days.map((d) => {
                 const cell = cellOf(p.id, d);
-                const shift = cell.proposed ?? cell.shift;
-                const style = shift ? styleOfShift(shift) : cell.onLeave ? LEAVE_STYLE : cell.off ? OFF_STYLE : null;
-                const dimmed = shiftFilter !== '' && shift?.id !== shiftFilter;
-                const overtime = !!cell.overtime && !cell.proposed;
-                const label = shift ? `${shift.name}${overtime ? ' (OT)' : ''} ${formatShiftTime(shift)}` : cell.onLeave ? 'ลา (อนุมัติแล้ว)' : cell.off ? 'วันหยุด' : 'ยังไม่มีเวร';
+                const shifts = cell.proposed ? [{ id: 'proposed', shift: cell.proposed, overtime: false }] : (cell.shifts ?? []);
+                const empty = cell.onLeave ? LEAVE_STYLE : cell.off ? OFF_STYLE : null;
+                const strips = shifts.length
+                  ? shifts.map((s) => ({ key: s.id, style: styleOfShift(s.shift), name: s.shift.name, overtime: s.overtime, dimmed: shiftFilter !== '' && s.shift.id !== shiftFilter }))
+                  : empty
+                    ? [{ key: 'empty', style: empty, name: empty.label, overtime: false, dimmed: shiftFilter !== '' }]
+                    : [];
+                const label =
+                  shifts.map((s) => `${s.shift.name}${s.overtime ? ' (OT)' : ''} ${formatShiftTime(s.shift)}`).join(' + ') ||
+                  (cell.onLeave ? 'ลา (อนุมัติแล้ว)' : cell.off ? 'วันหยุด' : 'ยังไม่มีเวร');
                 return (
                   <td
                     key={d}
@@ -225,16 +235,17 @@ export function RosterGrid({
                       aria-label={`${p.name} วันที่ ${Number(d.slice(8))} ${label}${cell.proposed ? ' (AI เสนอ)' : ''}${cell.violation ? ' ขัดกับกฎ' : ''}`}
                       className={`flex h-[52px] w-full flex-col ${onCellClick ? 'hover:bg-brand-mist/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand' : ''}`}
                     >
-                      {style && (
+                      {strips.map(({ key, style, name, overtime, dimmed }) => (
                         <span
-                          className={`flex h-8 w-full items-center overflow-hidden ${overtime ? 'text-base font-extrabold' : 'text-sm font-medium'} ${view === 'week' ? 'justify-start px-2' : 'justify-center'} ${
+                          key={key}
+                          className={`flex w-full items-center overflow-hidden ${strips.length === 1 ? 'h-8' : 'min-h-0 flex-1 border-b border-b-white leading-none'} ${overtime ? `${strips.length > 2 ? 'text-sm' : 'text-base'} font-extrabold` : `${strips.length > 2 ? 'text-xs' : 'text-sm'} font-medium`} ${view === 'week' ? 'justify-start px-2' : 'justify-center'} ${
                             cell.proposed ? 'border-2 border-dashed' : 'border-l-[3px]'
                           } ${cell.violation ? 'ring-2 ring-inset ring-risk-critical' : ''} ${dimmed ? 'opacity-20' : ''}`}
-                          style={{ background: style.bg, borderColor: style === OFF_STYLE ? 'transparent' : style.bar, color: overtime ? OVERTIME_TEXT : style.text }}
+                          style={{ background: style.bg, [cell.proposed ? 'borderColor' : 'borderLeftColor']: style === OFF_STYLE ? 'transparent' : style.bar, color: overtime ? OVERTIME_TEXT : style.text }}
                         >
-                          <span className="truncate">{view === 'week' ? (shift?.name ?? style.label) : style.letter}</span>
+                          <span className="truncate">{view === 'week' ? name : style.letter}</span>
                         </span>
-                      )}
+                      ))}
                     </button>
                   </td>
                 );

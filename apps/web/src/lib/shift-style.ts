@@ -37,7 +37,7 @@ export const OVERTIME_TEXT = '#0000FF';
 export const styleOfShift = (s: Pick<ShiftType, 'startTime'>) => SHIFT_STYLE[shiftKindOf(s.startTime)];
 export const formatShiftTime = (s: Pick<ShiftType, 'startTime' | 'endTime'>) => `${s.startTime} น. - ${s.endTime} น.`;
 /** เช้า บ่าย ดึก แล้วตามเวลาเริ่มภายในกลุ่ม */
-export const sortShiftTypes = (types: ShiftType[]) =>
+export const sortShiftTypes = <T extends Pick<ShiftType, 'startTime'>>(types: T[]) =>
   [...types].sort(
     (a, b) =>
       SHIFT_KINDS.indexOf(shiftKindOf(a.startTime)) - SHIFT_KINDS.indexOf(shiftKindOf(b.startTime)) || a.startTime.localeCompare(b.startTime),

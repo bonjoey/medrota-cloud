@@ -36,6 +36,8 @@ export interface ConflictCheckRequestPayload {
   month: number;
   year: number;
   assignments: ConflictCheckAssignmentPayload[];
+  /** เวรช่วงวันก่อน/หลังเดือน ใช้นับเวรต่อเนื่องข้ามเดือนเท่านั้น */
+  adjacent_assignments?: ConflictCheckAssignmentPayload[];
   shift_types: AiShiftTypeMeta[];
   rules: AiSchedulingRule[];
   approved_leaves?: Array<{ user_id: string; start_date: string; end_date: string }>;

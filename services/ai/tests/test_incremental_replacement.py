@@ -53,3 +53,26 @@ def test_idle_people_are_not_pulled_in_by_fairness():
 def test_nobody_available_is_reported():
     result = solve_schedule(_request(["u0", "u3", "u4", "u5"]))
     assert result.status == "INFEASIBLE"
+
+
+def test_existing_double_shift_is_kept_and_not_extended():
+    """หัวหน้าเพิ่มเวรเองไว้ 2-3 เวรในวันเดียว: หาคนแทนต้องยังได้ และไม่ต่อเวรให้คนนั้นจนเกิน 3"""
+    base = _request(["u0"]).model_dump()
+    shift_types = [*base["shift_types"], {"code": "AFTERNOON", "startTime": "16:00", "endTime": "00:00", "crossesMidnight": False}]
+    day_before = [
+        {"assignment_id": f"x{c}", "user_id": "u3", "date": date(2026, 11, 9), "shift_type_code": c}
+        for c in ("MORNING", "AFTERNOON", "NIGHT")
+    ]
+    same_day = [{"assignment_id": "y", "user_id": "u1", "date": DAY, "shift_type_code": "NIGHT"}]
+    rules = [{"rule_key": k, "rule_type": "SOFT", "parameters": {}, "weight": 3} for k in ("SHIFT_PATTERN_CONTINUITY", "NIGHT_SHIFT_FAIRNESS")]
+    fte = [base["required_fte"][0], {**base["required_fte"][1], "rn": 2}]
+    leavers = [{"user_id": u, "start_date": str(DAY), "end_date": str(DAY)} for u in ("u0", "u4")]
+    request = ScheduleSuggestRequest(**{
+        **base, "shift_types": shift_types, "rules": rules, "required_fte": fte, "approved_leaves": leavers,
+        "fixed_assignments": [*base["fixed_assignments"], *day_before, *same_day],
+    })
+    result = solve_schedule(request)
+    got = {(a.user_id, a.date, a.shift_type_code) for a in result.assignments}
+    assert {("u1", DAY, "MORNING"), ("u1", DAY, "NIGHT")} <= got
+    assert len([g for g in got if g[0] == "u3" and g[1] == date(2026, 11, 9)]) == 3
+    assert ("u5", DAY, "MORNING") in got  # u3 เพิ่งขึ้น 3 เวรต่อกัน จึงต้องเป็น u5
