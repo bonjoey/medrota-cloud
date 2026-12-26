@@ -14,8 +14,8 @@ import { summarizeWorkload } from './workload';
 const TREND_MONTHS = 3;
 /** ดึงเผื่อก่อนและหลังเดือน เพื่อให้นับเวรต่อเนื่องและสัปดาห์ที่คร่อมเดือนได้ครบ */
 const PADDING_DAYS = 14;
-const LEVELS: PositionLevel[] = ['RN', 'PN', 'NA'];
-const zeroPerLevel = () => ({ RN: 0, PN: 0, NA: 0 });
+const LEVELS: PositionLevel[] = ['RN', 'PN', 'NA', 'STAFF'];
+const zeroPerLevel = () => ({ RN: 0, PN: 0, NA: 0, STAFF: 0 });
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
 export class DashboardQueryDto extends PeriodQueryDto {

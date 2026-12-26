@@ -8,5 +8,6 @@ import { PayrollExportService } from './payroll-export.service';
   imports: [NotificationsModule],
   controllers: [OvertimeController, MyOvertimeController, ManpowerReportController],
   providers: [OvertimeService, PayrollExportService],
+  exports: [OvertimeService],
 })
 export class OvertimeModule {}

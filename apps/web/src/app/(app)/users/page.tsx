@@ -7,6 +7,7 @@ import {
   ApiError,
   usersApi,
   wardsApi,
+  positionLabel,
   type PositionLevel,
   type Role,
   type UserRecord,
@@ -25,6 +26,7 @@ const POSITION_OPTIONS: { value: PositionLevel; label: string }[] = [
   { value: 'RN', label: 'พยาบาลวิชาชีพ (RN)' },
   { value: 'PN', label: 'พยาบาลเทคนิค (PN)' },
   { value: 'NA', label: 'ผู้ช่วยพยาบาล (NA)' },
+  { value: 'STAFF', label: 'เจ้าหน้าที่ประจำแผนก' },
 ];
 
 interface FormState {
@@ -191,7 +193,7 @@ export default function UsersPage() {
                   <td className="px-4 py-3">{u.employeeCode}</td>
                   <td className="px-4 py-3">{u.fullName}</td>
                   <td className="px-4 py-3">{ROLE_OPTIONS.find((r) => r.value === u.role)?.label}</td>
-                  <td className="px-4 py-3">{u.positionLevel}</td>
+                  <td className="px-4 py-3">{positionLabel(u.positionLevel)}</td>
                   <td className="px-4 py-3">{wards.find((w) => w.id === u.primaryWardId)?.name ?? '—'}</td>
                   <td className="px-4 py-3">
                     <Badge color={u.status === 'ACTIVE' ? '#16A34A' : '#9CA3AF'}>
@@ -291,6 +293,9 @@ export default function UsersPage() {
                   </option>
                 ))}
               </select>
+              {form.positionLevel === 'STAFF' && (
+                <p className="mt-1 text-sm text-ink-muted">ไม่นับเป็นกำลังคนพยาบาล และ AI ไม่จัดเวรให้ หัวหน้าหอกำหนดเวรเองในตารางเวร</p>
+              )}
             </Field>
             {editing && (
               <Field label="วันสุดท้ายที่ทำงาน (กรอกเมื่อลาออก)">

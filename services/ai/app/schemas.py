@@ -131,6 +131,7 @@ class ConflictCheckRequest(BaseModel):
     month: int = Field(ge=1, le=12)
     year: int
     assignments: list[ConflictCheckAssignment]
+    support_user_ids: list[str] = []  # เจ้าหน้าที่ประจำแผนก ไม่นับในจำนวนคนขั้นต่ำ
     # เวรของคนเดียวกันช่วงวันก่อน/หลังเดือน ใช้นับเวรต่อเนื่องข้ามเดือนเท่านั้น
     adjacent_assignments: list[ConflictCheckAssignment] = []
     shift_types: list[dict[str, Any]]

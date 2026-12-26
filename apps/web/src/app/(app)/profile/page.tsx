@@ -25,7 +25,7 @@ export default function ProfilePage() {
   }, []);
   const rows = me && [
     { icon: BuildingOffice2Icon, label: 'หน่วยงาน', value: wardName ?? 'ไม่ได้สังกัดหอผู้ป่วย' },
-    { icon: IdentificationIcon, label: 'ระดับ', value: me.positionLevel },
+    { icon: IdentificationIcon, label: 'ระดับ', value: me.positionLevel === 'STAFF' ? 'เจ้าหน้าที่ประจำแผนก' : me.positionLevel },
     { icon: PhoneIcon, label: 'โทรศัพท์', value: me.phone || 'ยังไม่ระบุ' },
     { icon: EnvelopeIcon, label: 'อีเมล', value: me.email || 'ยังไม่ระบุ' },
   ];

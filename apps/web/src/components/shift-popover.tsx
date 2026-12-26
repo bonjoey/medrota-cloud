@@ -138,7 +138,7 @@ export function ShiftCard({
               นับ{s.shift.name}เป็น OT
             </label>
           ))}
-          <p className="text-xs text-ink-muted">มีผลเฉพาะรายงาน OT ตารางเวรและรายงานปฏิบัติงานไม่เปลี่ยน ต้องคำนวณ OT ของเดือนนี้ใหม่จึงจะขึ้นในรายงาน</p>
+          <p className="text-xs text-ink-muted">มีผลเฉพาะรายงาน OT ตารางเวรและรายงานปฏิบัติงานไม่เปลี่ยน</p>
         </div>
       )}
       {onAdd && (

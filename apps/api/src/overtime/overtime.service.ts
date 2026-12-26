@@ -92,7 +92,7 @@ export class OvertimeService {
       roundingMinutes: policy.roundingMinutes,
       midnightShiftNextDay: policy.midnightShiftNextDay,
     };
-    const rates = { RN: policy.hourlyRateRn, PN: policy.hourlyRatePn, NA: policy.hourlyRateNa };
+    const rates = { RN: policy.hourlyRateRn, PN: policy.hourlyRatePn, NA: policy.hourlyRateNa, STAFF: policy.hourlyRateStaff ?? policy.hourlyRateNa };
 
     const result = await this.prisma.$transaction(
       async (tx) => {
@@ -236,6 +236,12 @@ export class OvertimeService {
       })),
     );
     return counts;
+  }
+
+  /** ติ๊ก OT หลังประกาศ: ถ้าเดือนนั้นคำนวณไว้แล้ว คำนวณใหม่ทันทีให้รายงานตรงกับที่ติ๊ก */
+  async recalculateIfOpen(p: Period, actor: CurrentUserPayload) {
+    const period = await this.prisma.overtimePeriod.findUnique({ where: { hospitalId_year_month: { hospitalId: actor.hospitalId, ...p } } });
+    if (period?.status === 'OPEN' && period.lastCalculatedAt) await this.calculate(p, actor);
   }
 
   private totals(lines: Array<{ kind: string; plannedMinutes: number; actualMinutes: number; otMinutes: number; otAmount: number | Prisma.Decimal }>) {
@@ -554,7 +560,7 @@ export class OvertimeService {
         g.n[3] += l.actualMinutes;
       }
     }
-    const order = ['RN', 'PN', 'NA'];
+    const order = ['RN', 'PN', 'NA', 'STAFF'];
     return {
       calculatedAt: period.lastCalculatedAt,
       rows: [...groups.values()]

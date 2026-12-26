@@ -117,11 +117,12 @@ enum Role {
   @@map("role")
 }
 
-/// RN/PN/NA ตาม Glossary ของ PRD
+/// RN/PN/NA ตาม Glossary ของ PRD / STAFF = เจ้าหน้าที่ประจำแผนก ไม่ใช่บุคลากรพยาบาล จึงไม่นับในกำลังคนขั้นต่ำและ AI ไม่จัดเวรให้
 enum PositionLevel {
   RN
   PN
   NA
+  STAFF
 
   @@map("position_level")
 }
@@ -517,6 +518,7 @@ model TimeAttendanceRecord {
 }
 
 enum OvertimeMethod {
+  TICKED_SHIFT      // OT = เวรที่ติ๊ก OT ในตารางเท่านั้น จ่ายเต็มเวร
   AFTER_SHIFT       // OT = เวลาที่ทำเกินเวลาเลิกเวร
   MONTHLY_THRESHOLD // OT = ชั่วโมงสะสมทั้งเดือนส่วนที่เกินชั่วโมงมาตรฐาน
 
@@ -528,12 +530,14 @@ model OvertimePolicy {
   id                       String         @id @default(uuid())
   hospitalId               String         @unique
   hospital                 Hospital       @relation(fields: [hospitalId], references: [id])
-  method                   OvertimeMethod @default(AFTER_SHIFT)
+  method                   OvertimeMethod @default(TICKED_SHIFT)
   monthlyStandardHours     Decimal?       @db.Decimal(6, 2)
   /// อัตรา OT ฐาน (บาท/ชั่วโมง) — คูณด้วย ShiftType.compensationRate อีกชั้น
   hourlyRateRn             Decimal        @db.Decimal(10, 2)
   hourlyRatePn             Decimal        @db.Decimal(10, 2)
   hourlyRateNa             Decimal        @db.Decimal(10, 2)
+  /// ไม่ตั้ง = ใช้อัตรา NA
+  hourlyRateStaff          Decimal?       @db.Decimal(10, 2)
   graceMinutes             Int            @default(15)
   minOtMinutes             Int            @default(30)
   roundingMinutes          Int            @default(30)

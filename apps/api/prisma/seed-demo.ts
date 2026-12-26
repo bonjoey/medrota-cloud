@@ -9,7 +9,7 @@
  */
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { PositionLevel, PrismaClient } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import { randomBytes, scryptSync } from 'crypto';
 import { THAI_HOLIDAYS } from '../src/holidays/thai-holidays';
 import { qualityFlag } from '../src/attendance/attendance-file.parser';
@@ -20,7 +20,7 @@ import { staffNeed } from './staff-need';
 const TZ = 'Asia/Bangkok';
 const FIRST = ['กมล', 'ขวัญใจ', 'จารุวรรณ', 'ชนิดา', 'ณัฐธิดา', 'ดวงใจ', 'ทิพวรรณ', 'นันทนา', 'บุษบา', 'ปวีณา', 'พรทิพย์', 'ภัทรา', 'มาลี', 'รุ่งนภา', 'ลัดดา', 'วรรณา', 'ศศิธร', 'สายใจ', 'อัมพร', 'อุไร'];
 const LAST = ['แก้วมณี', 'คำแสน', 'จันทร์ดี', 'ชูใจ', 'ทองสุข', 'นาคสุวรรณ', 'บุญเรือง', 'พรหมดี', 'มีสุข', 'ศรีทอง', 'สมบูรณ์', 'อินทร์แก้ว', 'วงษ์ดี'];
-const LEVELS: PositionLevel[] = ['RN', 'PN', 'NA'];
+const LEVELS: Array<'RN' | 'PN' | 'NA'> = ['RN', 'PN', 'NA'];
 
 function hashPassword(plain: string): string {
   const salt = randomBytes(16).toString('hex');

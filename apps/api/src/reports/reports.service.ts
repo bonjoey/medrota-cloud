@@ -1,3 +1,4 @@
+import { positionLabel } from '../common/utils/position-level.util';
 import { resolveSigners } from './report-signers';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Workbook } from 'exceljs';
@@ -201,7 +202,7 @@ export class ReportsService {
       columns,
       rows.map((row, i) => [
         String(i + 1),
-        row.positionLevel,
+        positionLabel(row.positionLevel),
         row.fullName,
         ...dateKeys.map((d) => {
           const leave = row.leaveByDate[d] && (row.leaveByDate[d] === 'VACATION' ? 'V' : 'ลา');
@@ -228,7 +229,7 @@ export class ReportsService {
     return pdf.finish();
   }
 
-  /** หลักฐานการจ่ายเงินค่าตอบแทน: วันที่เป็น OT แสดงอักษรย่อเวรสีแดง จำนวนเวร = ชั่วโมง OT / 8 */
+  /** หลักฐานการจ่ายเงินค่าตอบแทน: วันที่เป็น OT แสดงอักษรย่อเวรสีแดง ช่องรวม = จำนวนวันที่มีเวร OT (ช่องละ 1) */
   async overtimeClaimPdf(q: { month: number; year: number; wardId?: string; position?: PositionLevel }, actor: ActorContext) {
     const wardId = actor.role === 'HEAD_NURSE' ? actor.wardId : q.wardId;
     if (!wardId) throw new BadRequestException('กรุณาเลือกหอผู้ป่วย');
@@ -254,7 +255,6 @@ export class ReportsService {
     for (let d = range.first; d < range.next; d = shiftDateKey(d, 1)) dateKeys.push(d);
     const format = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const money = (satang: number) => format.format(satang / 100);
-    const shifts = (hours: number) => String(Math.round((hours / SHIFT_HOURS) * 100) / 100);
     const taxPercent = Number(period.withholdingTaxPercent);
     const rows = records.map((r) => {
       const gross = Math.round(Number(r.otAmount) * 100);
@@ -291,10 +291,10 @@ export class ReportsService {
       rows.map((r, i) => [
         String(i + 1),
         r.user.fullName,
-        r.positionLevel,
+        positionLabel(r.positionLevel),
         String(Math.round(Number(r.hourlyRate) * SHIFT_HOURS * 100) / 100),
         ...dateKeys.map((d) => SHIFT_KINDS.filter((k) => r.byDate.get(d)?.has(k)).map((k) => SHIFT_LETTERS[k]).join('')),
-        shifts(Number(r.otHours)),
+        String(r.byDate.size),
         money(r.gross - r.tax),
         money(r.tax),
         money(r.gross),
@@ -307,7 +307,7 @@ export class ReportsService {
           '',
           '',
           ...dateKeys.map(() => ''),
-          shifts(sum((r) => Number(r.otHours))),
+          String(sum((r) => r.byDate.size)),
           money(sum((r) => r.gross - r.tax)),
           money(sum((r) => r.tax)),
           money(sum((r) => r.gross)),

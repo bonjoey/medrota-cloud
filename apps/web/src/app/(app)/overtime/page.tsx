@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
+  positionLabel,
   ApiError,
   overtimeApi,
   usersApi,
@@ -153,7 +154,7 @@ export default function OvertimePage() {
                     <td className="px-3 py-2">
                       {r.user.fullName}
                       <span className="block text-gray-500">
-                        {r.user.employeeCode} · {r.positionLevel}
+                        {r.user.employeeCode} · {positionLabel(r.positionLevel)}
                       </span>
                     </td>
                     <td className="px-3 py-2">{r.ward?.name ?? '–'}</td>
@@ -386,11 +387,12 @@ function RecordPanel({ id, selfId, onClose, onChanged }: { id: string; selfId: s
 }
 
 const EMPTY_POLICY = {
-  method: 'AFTER_SHIFT' as OvertimePolicy['method'],
+  method: 'TICKED_SHIFT' as OvertimePolicy['method'],
   monthlyStandardHours: '',
   hourlyRateRn: '',
   hourlyRatePn: '',
   hourlyRateNa: '',
+  hourlyRateStaff: '',
   withholdingTaxPercent: '7',
   graceMinutes: '15',
   minOtMinutes: '30',
@@ -416,6 +418,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
                 hourlyRateRn: p.hourlyRateRn,
                 hourlyRatePn: p.hourlyRatePn,
                 hourlyRateNa: p.hourlyRateNa,
+                hourlyRateStaff: p.hourlyRateStaff ?? p.hourlyRateNa,
                 withholdingTaxPercent: p.withholdingTaxPercent,
                 graceMinutes: String(p.graceMinutes),
                 minOtMinutes: String(p.minOtMinutes),
@@ -440,6 +443,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         hourlyRateRn: Number(form.hourlyRateRn),
         hourlyRatePn: Number(form.hourlyRatePn),
         hourlyRateNa: Number(form.hourlyRateNa),
+        hourlyRateStaff: Number(form.hourlyRateStaff),
         withholdingTaxPercent: Number(form.withholdingTaxPercent),
         graceMinutes: Number(form.graceMinutes),
         minOtMinutes: Number(form.minOtMinutes),
@@ -475,17 +479,23 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         <form onSubmit={save} className="space-y-4">
           <Field label="วิธีนับ OT">
             <select className={inputClass} value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as OvertimePolicy['method'] })}>
+              <option value="TICKED_SHIFT">เฉพาะเวรที่ติ๊ก OT ในตารางเวร (จ่ายเต็มเวร)</option>
               <option value="AFTER_SHIFT">เวลาที่ทำเกินเวลาเลิกเวร</option>
               <option value="MONTHLY_THRESHOLD">ชั่วโมงทั้งเดือนส่วนที่เกินมาตรฐาน</option>
             </select>
           </Field>
           {form.method === 'MONTHLY_THRESHOLD' && numberField('monthlyStandardHours', 'ชั่วโมงมาตรฐานต่อเดือน', '0.5', '1')}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {numberField('hourlyRateRn', 'RN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRatePn', 'PN (บาท/ชม.)', '0.01', '0.01')}
             {numberField('hourlyRateNa', 'NA (บาท/ชม.)', '0.01', '0.01')}
+            {numberField('hourlyRateStaff', 'จนท. (บาท/ชม.)', '0.01', '0.01')}
           </div>
-          <p className="text-sm text-gray-500">ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร ถ้าจ่ายเป็นเวร ให้ใส่อัตราต่อเวรหาร 8</p>
+          <p className="text-sm text-gray-500">
+            {form.method === 'TICKED_SHIFT'
+              ? 'ค่า OT = จำนวนเวรที่ติ๊ก × 8 ชม. × อัตรานี้ เท่ากันทุกประเภทเวร (เช่น 850 บาทต่อเวร ให้ใส่ 106.25) อยู่ต่อหลังเลิกเวรไม่นับ'
+              : 'ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร'}
+          </p>
           {numberField('withholdingTaxPercent', 'ภาษีหัก ณ ที่จ่าย (%)', '0.01')}
           <div className="grid grid-cols-3 items-end gap-3">
             {numberField('graceMinutes', 'ผ่อนผันสาย (นาที)')}

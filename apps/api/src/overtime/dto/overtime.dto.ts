@@ -28,6 +28,13 @@ export class UpsertPolicyDto {
   @Max(100000)
   hourlyRateNa!: number;
 
+  /** เจ้าหน้าที่ประจำแผนก ไม่ส่งมา = คงค่าเดิม (ไม่เคยตั้ง = ใช้อัตรา NA) */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000)
+  hourlyRateStaff?: number;
+
   /** ไม่ส่งมา = คงค่าเดิม */
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })

@@ -861,7 +861,7 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
             min_count = rule.parameters.get("min", 0)
             d = date(request.year, request.month, 1)
             while d.month == request.month:
-                items = by_date_shift.get((d, shift_code), [])
+                items = [i for i in by_date_shift.get((d, shift_code), []) if i.user_id not in request.support_user_ids]
                 if len(items) < min_count:
                     locations = [
                         ConflictLocation(

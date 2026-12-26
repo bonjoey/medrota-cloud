@@ -121,7 +121,10 @@ const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
 // ---------------------------------------------------------------------------
 
 export type Role = 'SUPER_ADMIN' | 'WARD_ADMIN' | 'HEAD_NURSE' | 'NURSE';
-export type PositionLevel = 'RN' | 'PN' | 'NA';
+export type NursingLevel = 'RN' | 'PN' | 'NA';
+export type PositionLevel = NursingLevel | 'STAFF';
+/** ชื่อย่อในตารางและรายงาน */
+export const positionLabel = (level: PositionLevel) => (level === 'STAFF' ? 'จนท.' : level);
 export type UserStatus = 'ACTIVE' | 'SUSPENDED';
 export type WardType = 'ICU' | 'GENERAL' | 'ER' | 'OTHER';
 export type RuleType = 'HARD' | 'SOFT';
@@ -742,7 +745,7 @@ export const attendanceApi = {
   exclude: (id: string, reason: string) => post<AttendanceRecord>(`/attendance/records/${id}/exclude`, { reason }),
 };
 
-export type OvertimeMethod = 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
+export type OvertimeMethod = 'TICKED_SHIFT' | 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
 export type OvertimeStatus = 'PENDING_REVIEW' | 'DISPUTED' | 'APPROVED' | 'LOCKED';
 export type OvertimeLineKind = 'WORKED' | 'ABSENT' | 'LEAVE' | 'UNPLANNED' | 'DATA_ISSUE';
 
@@ -752,6 +755,7 @@ export interface OvertimePolicy {
   hourlyRateRn: string;
   hourlyRatePn: string;
   hourlyRateNa: string;
+  hourlyRateStaff: string | null;
   withholdingTaxPercent: string;
   graceMinutes: number;
   minOtMinutes: number;
@@ -765,6 +769,7 @@ export interface OvertimePolicyPayload {
   hourlyRateRn: number;
   hourlyRatePn: number;
   hourlyRateNa: number;
+  hourlyRateStaff: number;
   withholdingTaxPercent: number;
   graceMinutes: number;
   minOtMinutes: number;
@@ -947,7 +952,7 @@ export interface ForecastDetail {
     };
     featureImportance: Record<string, number>;
     warnings: string[];
-    points: Array<{ date: string; p50: string; p90: string; required: Record<string, Record<PositionLevel, number>> }>;
+    points: Array<{ date: string; p50: string; p90: string; required: Record<string, Record<NursingLevel, number>> }>;
   } | null;
   history: Array<{ date: string; adc: number }>;
   gap: Array<{
@@ -955,7 +960,7 @@ export interface ForecastDetail {
     month: number;
     coveredDays: number;
     daysInMonth: number;
-    levels: Array<{ level: PositionLevel; needed: number; available: number; gap: number }>;
+    levels: Array<{ level: NursingLevel; needed: number; available: number; gap: number }>;
   }>;
   accuracy: Array<{ month: string; days: number; mape: number; p90Coverage: number }>;
 }

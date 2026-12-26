@@ -28,6 +28,7 @@ export function ReportFilters({ value, onChange }: { value: ReportFilter; onChan
         <option value="RN">RN</option>
         <option value="PN">PN</option>
         <option value="NA">NA</option>
+        <option value="STAFF">เจ้าหน้าที่ประจำแผนก</option>
       </FilterSelect>
       {!isHead && (
         <FilterSelect label="หน่วยงาน" value={value.wardId} onChange={(wardId) => onChange({ ...value, wardId })}>

@@ -1017,6 +1017,61 @@ def _(t):
     return g.locator('main li').filter(has_text='ทดสอบปรับปรุงยอด').inner_text()
 
 
+def claim_rows(t, g=None):
+    """รายงาน OT เดือน พ.ย. ของอายุรกรรม 1: {ชื่อ: (จำนวนตัวอักษร, รวมเวร, อัตรา, รวมเงิน)}"""
+    g = t.open('/reports/overtime-claim')
+    set_period(g, 'พฤศจิกายน', 2569)
+    g.get_by_label('หน่วยงาน').select_option(label=MED1)
+    b = g.locator('main').get_by_text('ดาวน์โหลด PDF')
+    b.wait_for()
+    g.wait_for_timeout(1500)
+    p = save(t, lambda: b.click(), 'ot-check.pdf')
+    text = subprocess.run(['pdftotext', '-layout', str(p), '-'], capture_output=True, text=True).stdout
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r'\s*(\d+)\s+(.+?)\s{2,}(?:RN|PN|NA)\s+(\d+)(.*?)(\d+)\s+[\d,.]+\s+[\d,.]+\s+([\d,]+\.\d\d)', line)
+        if m:
+            out[int(m[1])] = (len(re.findall(r'[ชบด]', m[4])), int(m[5]), int(m[3]), float(m[6].replace(',', '')))
+    return out
+
+
+def red_cells(t):
+    g = t.open('/schedules')
+    g.locator('tr', has_text='พฤศจิกายน').filter(has_text=MED1).first.get_by_text('เปิดตาราง').click()
+    btn(g, 'เดือน').click()
+    g.locator('tbody td button').first.wait_for()
+    spans = 'els => els.flatMap(b => [...b.querySelectorAll(":scope > span")].filter(s => getComputedStyle(s).color === "%s").map(() => b.getAttribute("aria-label")))' % OT_RED
+    return g, g.locator('tbody td button').evaluate_all(spans)
+
+
+@test(68, A)
+def _(t):
+    """ต้องทำก่อนปิดรอบ: รายงาน OT ต้องเท่ากับเวรที่ติ๊กในตารางทุกคน และติ๊กเพิ่มแล้วรายงานเพิ่มทันที"""
+    rows = claim_rows(t)
+    g, red = red_cells(t)
+    t.shot()
+    people = {}
+    for label in red:
+        people[label.split(' วันที่ ')[0]] = people.get(label.split(' วันที่ ')[0], 0) + 1
+    assert rows and sorted(people.values()) == sorted(r[1] for r in rows.values()), (people, rows)
+    assert all(marks == total and total * rate == money for marks, total, rate, money in rows.values()), rows
+    before = sum(r[1] for r in rows.values())
+    cell_ = g.locator('tbody td button[aria-label*="เวรบ่าย"]:not([aria-label*="OT"])').first
+    cell_.click()
+    box = g.locator('[aria-label="รายละเอียดเวร"]').get_by_label(re.compile('^นับ.*เป็น OT$')).first
+    for expected in (before + 1, before):
+        with g.expect_response(lambda r: r.url.endswith('/overtime')) as res:
+            box.click()
+        assert res.value.ok, res.value.text()
+        t.shot()
+        now = sum(r[1] for r in claim_rows(t).values())
+        assert now == expected, (now, expected)
+        if expected > before:
+            g, _x = red_cells(t)
+            cell_.click()
+    return f'{len(people)} คน {before} เวร ตรงกันทุกคน จำนวนเวร × อัตรา = เงินทุกบรรทัด ติ๊กเพิ่ม 1 เวรได้ {before + 1} เอาออกกลับเป็น {before} โดยไม่ต้องกดคำนวณใหม่'
+
+
 @test(49, A)
 def _(t):
     import openpyxl
@@ -1368,6 +1423,9 @@ def _(t):
     q = save(t, lambda: b.click(), 'ot-report.pdf')
     pdf_ok(t, q, ['นอกเวลาราชการ', 'อายุรกรรม'])
     claim = text(q)
+    marks = sum(len(re.findall(r'(?<!\S)[ชบด]+(?!\S)', x)) for x in claim.splitlines() if re.search(r'\d,?\d*\.\d\d', x))
+    total = re.findall(r'(\d+) +[\d,]+\.\d\d +[\d,]+\.\d\d +[\d,]+\.\d\d', claim)[-1]
+    assert marks > 0 and total == str(marks), (marks, total)
     assert '*' not in claim and 'OT' not in claim and 'หัก ณ' in claim and 'ช' in claim, claim[-900:]
     return f'รายงานปฏิบัติงานไม่มีเวร OT ของ {nm} (วันที่ {sorted(ot_only)} เป็นช่องหยุด) ไม่มี * และหมายเหตุ / รายงาน OT แสดง ช บ ด จำนวนเวร และภาษีหัก ณ ที่จ่าย'
 
@@ -1464,6 +1522,38 @@ def _(t):
     t.shot(table)
     assert cells[4] == '1', cells
     return f'{nm}: V 1 วัน ไม่นับเป็นเวร รวม {n} เวร {n * 8} ชม. ตรงกันทั้งหน้าจอและ Excel'
+
+
+@test(69, A)
+def _(t):
+    """เจ้าหน้าที่ประจำแผนก: เพิ่มได้ ลงเวรได้ แต่ไม่นับเป็นพยาบาลขั้นต่ำ"""
+    g = t.open('/users')
+    btn(g, '+ เพิ่มผู้ใช้').click()
+    m = modal(g)
+    field(m, 'รหัสประจำตัว').fill('MED2-S1')
+    field(m, 'ชื่อ-สกุล').fill('สมศรี ประจำแผนก')
+    field(m, 'รหัสผ่านเริ่มต้น').fill(args.password)
+    field(m, 'ตำแหน่ง').select_option(label='เจ้าหน้าที่ประจำแผนก')
+    field(m, 'หอผู้ป่วย').select_option(label=MED2)
+    t.shot()
+    btn(m, 'บันทึก').click()
+    row = g.locator('tbody tr').filter(has_text='MED2-S1')
+    row.wait_for()
+    assert 'จนท.' in row.inner_text(), row.inner_text()
+    g = open_schedule(t, MED2)
+    c = shifts_only(grid(g))
+    day = min(range(1, 32), key=lambda d: sum(1 for (n, x), s in c.items() if x == d and s == 'เวรเช้า'))
+    for (n, x), s in list(c.items()):
+        if x == day and s == 'เวรเช้า':
+            set_shift(g, n, day, 'วันหยุด')
+    low = [v for v in check_rules(g) if 'เวรเช้า' in v and f'วันที่ {day} ' in v]
+    set_shift(g, 'สมศรี ประจำแผนก', day, 'เวรเช้า')
+    still = [v for v in check_rules(g) if 'เวรเช้า' in v and f'วันที่ {day} ' in v]
+    t.shot()
+    assert low and still, (low, still)
+    p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'staff.pdf')
+    pdf_ok(t, p, ['ลงชื่อ'])
+    return f'ลงเวรเช้าวันที่ {day} ให้เจ้าหน้าที่แล้ว ยังเตือนว่าพยาบาลไม่พอ: {still[0]}'
 
 
 def main():

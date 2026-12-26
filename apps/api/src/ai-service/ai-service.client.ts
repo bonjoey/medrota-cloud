@@ -36,6 +36,8 @@ export interface ConflictCheckRequestPayload {
   month: number;
   year: number;
   assignments: ConflictCheckAssignmentPayload[];
+  /** เจ้าหน้าที่ประจำแผนก ไม่นับในจำนวนคนขั้นต่ำต่อเวร */
+  support_user_ids?: string[];
   /** เวรช่วงวันก่อน/หลังเดือน ใช้นับเวรต่อเนื่องข้ามเดือนเท่านั้น */
   adjacent_assignments?: ConflictCheckAssignmentPayload[];
   shift_types: AiShiftTypeMeta[];

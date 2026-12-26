@@ -1,3 +1,4 @@
+import { isNursing } from '../common/utils/position-level.util';
 import { Controller, Get, Injectable, Module, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,7 +63,7 @@ export class ExecutiveService {
             kind: true,
             assignmentId: true,
             otAmount: true,
-            overtimeRecord: { select: { userId: true, wardId: true } },
+            overtimeRecord: { select: { userId: true, wardId: true, positionLevel: true } },
           },
         })
       : [];
@@ -77,7 +78,7 @@ export class ExecutiveService {
       const planned = mine.filter((l) => l.assignmentId);
       const absent = planned.filter((l) => l.kind === 'ABSENT' || (l.kind === 'LEAVE' && isSick(l.overtimeRecord.userId, l.workDate)));
       const onDuty = new Map<string, number>();
-      for (const l of planned.filter((x) => x.kind === 'WORKED')) {
+      for (const l of planned.filter((x) => x.kind === 'WORKED' && isNursing(x.overtimeRecord.positionLevel))) {
         const key = `${l.wardId}|${dateKeyOf(l.workDate)}`;
         onDuty.set(key, (onDuty.get(key) ?? 0) + 1);
       }

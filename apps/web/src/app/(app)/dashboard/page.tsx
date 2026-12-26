@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { PresentationChartLineIcon } from '@heroicons/react/24/outline';
 import {
+  positionLabel,
   ApiError,
   dashboardApi,
   nursePortalApi,
@@ -24,7 +25,7 @@ import { PeriodPicker, type Period } from '@/components/period-picker';
 import { ShiftChip } from '@/components/shift-chip';
 import { todayKey } from '@/components/roster-grid';
 
-const LEVELS = ['RN', 'PN', 'NA'] as const;
+const LEVELS = ['RN', 'PN', 'NA', 'STAFF'] as const;
 const thisMonth = (): Period => {
   const [year, month] = todayKey().split('-').map(Number);
   return { year, month };
@@ -105,7 +106,7 @@ function Summary({ data }: { data: DashboardSummary }) {
           <dl className="space-y-1 text-base">
             {LEVELS.map((l) => (
               <div key={l} className="flex justify-between gap-3">
-                <dt>{l}</dt>
+                <dt>{positionLabel(l)}</dt>
                 <dd className="font-bold tabular-nums">{data.staff.byLevel[l]}</dd>
               </div>
             ))}
@@ -126,7 +127,7 @@ function Summary({ data }: { data: DashboardSummary }) {
           <GroupedBars
             label="จำนวนเวรแยกตามประเภทเจ้าหน้าที่"
             unit="เวร"
-            series={LEVELS.map((l) => ({ key: l, label: l, color: LEVEL_COLORS[l] }))}
+            series={LEVELS.map((l) => ({ key: l, label: positionLabel(l), color: LEVEL_COLORS[l] }))}
             groups={data.trend.flatMap((m) =>
               SHIFT_KINDS.map((k) => ({ section: THAI_MONTHS[m.month - 1], label: SHIFT_STYLE[k].label, values: m.byKind[k] })),
             )}
@@ -189,7 +190,7 @@ function Summary({ data }: { data: DashboardSummary }) {
             label="ทำงานเกิน 60 ชั่วโมงต่อสัปดาห์"
             unit="คน"
             empty={noSchedule ? 'ยังไม่มีตารางที่ประกาศใช้' : 'ไม่มีใครเกิน 60 ชั่วโมง'}
-            parts={LEVELS.map((l) => ({ label: l, value: longWeek[l], color: LEVEL_COLORS[l] }))}
+            parts={LEVELS.map((l) => ({ label: positionLabel(l), value: longWeek[l], color: LEVEL_COLORS[l] }))}
           />
         </Card>
       </div>

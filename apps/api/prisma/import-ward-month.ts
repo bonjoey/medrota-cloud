@@ -55,7 +55,7 @@ async function load(tx: Prisma.TransactionClient, data: WardMonth, password: str
     shiftIds.set(letter, (await tx.shiftType.create({ data: { ...s, hospitalId, compensationRate: 1 } })).id);
   }
   const hourly = data.overtimePerShift / 8;
-  await tx.overtimePolicy.create({ data: { hospitalId, hourlyRateRn: hourly, hourlyRatePn: hourly, hourlyRateNa: hourly } });
+  await tx.overtimePolicy.create({ data: { hospitalId, hourlyRateRn: hourly, hourlyRatePn: hourly, hourlyRateNa: hourly, hourlyRateStaff: hourly } });
   await tx.schedulingRule.create({ data: { hospitalId, ruleType: 'HARD', ruleKey: 'APPROVED_LEAVE_BLOCK', parameters: {} } });
   await tx.publicHoliday.createMany({ data: data.holidays.map((h) => ({ hospitalId, date: dateFromKey(h.date), name: h.name })) });
 

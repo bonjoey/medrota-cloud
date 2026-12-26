@@ -14,7 +14,8 @@ import {
  * เป็นฟังก์ชันล้วน (ไม่แตะฐานข้อมูล) คิดเป็นนาทีและสตางค์จำนวนเต็มทั้งหมดเพื่อไม่ให้เศษเพี้ยน
  */
 export interface PolicyInput {
-  method: 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
+  /** TICKED_SHIFT = เฉพาะเวรที่ติ๊ก OT จ่ายเต็มเวรอัตราเดียวทุกประเภทเวร อยู่ต่อหลังเลิกเวรไม่นับ */
+  method: 'TICKED_SHIFT' | 'AFTER_SHIFT' | 'MONTHLY_THRESHOLD';
   monthlyStandardMinutes: number | null;
   graceMinutes: number;
   minOtMinutes: number;
@@ -32,7 +33,7 @@ export interface AssignmentInput {
   endTime: string;
   crossesMidnight: boolean;
   multiplier: number;
-  /** ติ๊ก OT ไว้ในตารางเวร: ชั่วโมงที่ทำจริงทั้งเวรเป็น OT */
+  /** ติ๊ก OT ไว้ในตารางเวร */
   isOvertime?: boolean;
 }
 
@@ -97,6 +98,9 @@ export function otAmountSatang(minutes: number, hourlyRateSatang: number, multip
   return Math.floor((minutes * hourlyRateSatang * hundredths + 3000) / 6000);
 }
 
+/** เวร OT ที่ทำขาดเกินเท่านี้ ให้ผู้ตรวจยืนยันก่อนจ่ายเต็มเวร */
+const SHORT_SHIFT_MINUTES = 60;
+
 function roundOt(minutes: number, policy: PolicyInput): number {
   if (minutes < Math.max(policy.minOtMinutes, 1)) return 0;
   return Math.floor(minutes / policy.roundingMinutes) * policy.roundingMinutes;
@@ -125,6 +129,7 @@ export function calculateMonth(input: CalculationInput): CalculatedLine[] {
     })
     .sort((x, y) => x.start - y.start);
 
+  const tickedOnly = policy.method === 'TICKED_SHIFT';
   const lines: CalculatedLine[] = [];
   const unplanned = (r: AttendanceInput, kind: LineKind) => {
     const workDate = zonedDateKey((r.clockIn ?? r.clockOut)!, timeZone);
@@ -191,7 +196,7 @@ export function calculateMonth(input: CalculationInput): CalculatedLine[] {
       plannedStart: new Date(p.start),
       plannedEnd: new Date(p.end),
       plannedMinutes,
-      multiplier: p.a.multiplier,
+      multiplier: tickedOnly ? 1 : p.a.multiplier,
       lateMinutes: 0,
       earlyLeaveMinutes: 0,
       actualMinutes: 0,
@@ -232,8 +237,8 @@ export function calculateMonth(input: CalculationInput): CalculatedLine[] {
       actualMinutes: regular + extra,
       lateMinutes: late > policy.graceMinutes ? late : 0,
       earlyLeaveMinutes: early > policy.graceMinutes ? early : 0,
-      calculatedOtMinutes: p.a.isOvertime ? roundOt(regular, policy) + extra : policy.method === 'AFTER_SHIFT' ? extra : 0,
-      needsReview: false,
+      calculatedOtMinutes: tickedOnly ? (p.a.isOvertime ? plannedMinutes : 0) : p.a.isOvertime ? roundOt(regular, policy) + extra : policy.method === 'AFTER_SHIFT' ? extra : 0,
+      needsReview: tickedOnly && !!p.a.isOvertime && plannedMinutes - regular > SHORT_SHIFT_MINUTES,
     });
   });
 

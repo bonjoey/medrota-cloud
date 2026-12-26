@@ -1,3 +1,4 @@
+import { isNursing, NursingLevel } from '../common/utils/position-level.util';
 import { fetchAdjacentAssignments } from '../schedules/adjacent-assignments';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PositionLevel } from '@prisma/client';
@@ -38,10 +39,11 @@ interface ScheduleSuggestResult {
 function currentStaffing(rows: Array<{ date: Date; shiftType: { code: string }; user: { positionLevel: PositionLevel } }>) {
   const counts = new Map<string, { date: string; shift_type_code: string; rn: number; pn: number; na: number }>();
   for (const r of rows) {
+    if (!isNursing(r.user.positionLevel)) continue;
     const date = dateKeyOf(r.date);
     const key = `${date}|${r.shiftType.code}`;
     const need = counts.get(key) ?? { date, shift_type_code: r.shiftType.code, rn: 0, pn: 0, na: 0 };
-    need[r.user.positionLevel.toLowerCase() as 'rn' | 'pn' | 'na'] += 1;
+    need[(r.user.positionLevel as NursingLevel).toLowerCase() as 'rn' | 'pn' | 'na'] += 1;
     counts.set(key, need);
   }
   return [...counts.values()];
@@ -233,7 +235,8 @@ export class AiJobService {
       where: { wardId_month_year: { wardId: aiJob.wardId as string, month: payload.month, year: payload.year } },
       include: {
         assignments: {
-          where: { date: { gte: dateFromKey(window.start_date), lte: dateFromKey(window.end_date) } },
+          // AI ไม่จัดเวรให้เจ้าหน้าที่ประจำแผนก เวรของเขาจึงต้องไม่ถูกมองว่าหายไป
+          where: { date: { gte: dateFromKey(window.start_date), lte: dateFromKey(window.end_date) }, user: { positionLevel: { not: 'STAFF' } } },
           include: { shiftType: true, user: { select: { fullName: true } } },
         },
       },
@@ -387,7 +390,7 @@ export class AiJobService {
       if (existingSchedule) {
         const marked = await tx.scheduleAssignment.findMany({ where: { scheduleId: scheduleRow.id, isOvertime: true } });
         for (const a of marked) overtimeSlots.add(slotKey(a.userId, a.date, a.shiftTypeId));
-        await tx.scheduleAssignment.deleteMany({ where: { scheduleId: scheduleRow.id } });
+        await tx.scheduleAssignment.deleteMany({ where: { scheduleId: scheduleRow.id, user: { positionLevel: { not: 'STAFF' } } } });
       }
 
       const rows = result.assignments
@@ -511,7 +514,7 @@ export class AiJobService {
 
     const [staff, shiftTypes, rules, approvedLeaves] = await Promise.all([
       this.prisma.user.findMany({
-        where: { hospitalId: actor.hospitalId, primaryWardId: wardId, status: 'ACTIVE' },
+        where: { hospitalId: actor.hospitalId, primaryWardId: wardId, status: 'ACTIVE', positionLevel: { not: 'STAFF' } },
       }),
       this.prisma.shiftType.findMany({ where: { hospitalId: actor.hospitalId } }),
       this.prisma.schedulingRule.findMany({
