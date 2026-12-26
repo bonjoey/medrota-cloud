@@ -56,6 +56,27 @@ const run = (assignments: AssignmentInput[], attendance: AttendanceInput[], poli
   });
 
 describe('calculateMonth', () => {
+  it('เวรที่ติ๊ก OT นับทั้งเวรเป็น OT รวมเวลาที่ทำต่อหลังเลิกเวร', () => {
+    const ot = { ...shift('2026-11-02', 'A'), isOvertime: true };
+    expect(run([ot], [punch('2026-11-02 16:00', '2026-11-03 00:05')])[0]).toMatchObject({ actualMinutes: 480, calculatedOtMinutes: 480, multiplier: 1.1 });
+    expect(run([ot], [punch('2026-11-02 16:00', '2026-11-03 01:00')])[0].calculatedOtMinutes).toBe(540);
+    // มาสายเกินผ่อนผัน 40 นาที เหลือ 440 นาที ปัดลงทีละ 30
+    expect(run([ot], [punch('2026-11-02 16:40', '2026-11-03 00:00')])[0].calculatedOtMinutes).toBe(420);
+  });
+
+  it('เวรที่ติ๊ก OT แต่ไม่มา ไม่ได้ OT และต้องให้หัวหน้าตรวจ', () => {
+    expect(run([{ ...shift('2026-11-02', 'M'), isOvertime: true }], [])[0]).toMatchObject({ kind: 'ABSENT', calculatedOtMinutes: 0, needsReview: true });
+  });
+
+  it('แบบสะสมทั้งเดือน: เวร OT ไม่กินชั่วโมงมาตรฐานของเวรปกติ', () => {
+    const lines = run(
+      [{ ...shift('2026-11-02', 'M'), isOvertime: true }, shift('2026-11-03', 'M')],
+      [punch('2026-11-02 08:00', '2026-11-02 16:00'), punch('2026-11-03 08:00', '2026-11-03 16:00')],
+      { method: 'MONTHLY_THRESHOLD', monthlyStandardMinutes: 480 },
+    );
+    expect(lines.map((l) => l.calculatedOtMinutes)).toEqual([480, 0]);
+  });
+
   it('มาตามเวรภายในเวลาผ่อนผัน = ครบเวร ไม่มี OT', () => {
     const [l] = run([shift('2026-11-02', 'M')], [punch('2026-11-02 08:10', '2026-11-02 16:20')]);
     expect(l).toMatchObject({ kind: 'WORKED', actualMinutes: 480, lateMinutes: 0, calculatedOtMinutes: 0, needsReview: false });

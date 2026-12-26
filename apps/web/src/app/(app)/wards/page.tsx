@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ApiError, departmentsApi, wardsApi, type Department, type Ward, type WardType } from '@/lib/api-client';
+import { ApiError, departmentsApi, wardsApi, type Department, type ReportSigner, type Ward, type WardType } from '@/lib/api-client';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { SignersEditor, signersOf } from '@/components/signers-editor';
 
 const WARD_TYPE_OPTIONS: { value: WardType; label: string }[] = [
   { value: 'ICU', label: 'หน่วยวิกฤต (ICU)' },
@@ -16,9 +17,10 @@ interface FormState {
   wardType: WardType;
   departmentId: string;
   building: string;
+  reportSigners: ReportSigner[];
 }
 
-const emptyForm: FormState = { name: '', wardType: 'GENERAL', departmentId: '', building: '' };
+const emptyForm: FormState = { name: '', wardType: 'GENERAL', departmentId: '', building: '', reportSigners: [] };
 
 /** FR-A04: จัดการหอผู้ป่วย (Ward) — หน่วยพื้นฐานที่ใช้จัดตารางเวร (CON-03) */
 export default function WardsPage() {
@@ -65,6 +67,7 @@ export default function WardsPage() {
       wardType: w.wardType,
       departmentId: w.departmentId ?? '',
       building: w.building ?? '',
+      reportSigners: signersOf(w.reportSigners),
     });
     setFormError(null);
     setModalOpen(true);
@@ -80,6 +83,7 @@ export default function WardsPage() {
         wardType: form.wardType,
         departmentId: form.departmentId || undefined,
         building: form.building || undefined,
+        reportSigners: form.reportSigners,
       };
       if (editing) {
         await wardsApi.update(editing.id, payload);
@@ -200,6 +204,13 @@ export default function WardsPage() {
                 onChange={(e) => setForm({ ...form, building: e.target.value })}
               />
             </Field>
+
+            <SignersEditor
+              value={form.reportSigners}
+              slots={[0, 1]}
+              hint="เฉพาะหอนี้ ช่องที่เว้นว่างจะใช้ค่าจากตั้งค่าโรงพยาบาล"
+              onChange={(reportSigners) => setForm({ ...form, reportSigners })}
+            />
 
             {formError && <Alert kind="error">{formError}</Alert>}
 

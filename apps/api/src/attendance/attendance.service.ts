@@ -262,7 +262,7 @@ export class AttendanceService {
   private assertCanEditFor(user: { id: string; primaryWardId: string | null }, actor: CurrentUserPayload) {
     if (user.id === actor.userId) throw new ForbiddenException('แก้เวลาลงงานของตนเองไม่ได้ ต้องให้ผู้อื่นเป็นผู้แก้');
     if (actor.role === 'HEAD_NURSE' && user.primaryWardId !== actor.wardId) {
-      throw new ForbiddenException('ไม่มีสิทธิ์แก้ข้อมูลของ Ward อื่น');
+      throw new ForbiddenException('ไม่มีสิทธิ์แก้ข้อมูลของหอผู้ป่วยอื่น');
     }
   }
 

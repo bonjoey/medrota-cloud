@@ -136,7 +136,8 @@ export class OvertimeService {
               wardId: a.schedule.wardId,
               date: a.date.toISOString().slice(0, 10),
               shiftCode: a.shiftType.code,
-              shiftName: a.shiftType.name,
+              shiftName: a.isOvertime ? `${a.shiftType.name} (OT)` : a.shiftType.name,
+              isOvertime: a.isOvertime,
               startTime: a.shiftType.startTime,
               endTime: a.shiftType.endTime,
               crossesMidnight: a.shiftType.crossesMidnight,
@@ -296,7 +297,7 @@ export class OvertimeService {
     });
     if (!record) throw new NotFoundException('ไม่พบรายการ OT');
     if (actor.role === 'HEAD_NURSE' && record.wardId !== actor.wardId) {
-      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงข้อมูลของ Ward อื่น');
+      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงข้อมูลของหอผู้ป่วยอื่น');
     }
     return record;
   }
@@ -539,7 +540,7 @@ export class OvertimeService {
     const groups = new Map<string, { key: [string, string]; planned: Set<string>; worked: Set<string>; n: number[] }>();
     for (const l of lines) {
       const { userId, positionLevel } = l.overtimeRecord;
-      const wardName = names.get(l.wardId ?? '') ?? 'ไม่ระบุ Ward';
+      const wardName = names.get(l.wardId ?? '') ?? 'ไม่ระบุหอผู้ป่วย';
       const id = `${wardName}|${positionLevel}`;
       const g = groups.get(id) ?? { key: [wardName, positionLevel], planned: new Set(), worked: new Set(), n: [0, 0, 0, 0] };
       groups.set(id, g);

@@ -28,6 +28,7 @@ import { sortShiftTypes } from '@/lib/shift-style';
 import { Alert, Badge, Button, Card, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
+import { formatDateTime, formatDay } from '@/lib/overtime-format';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -110,6 +111,15 @@ export default function ScheduleDetailPage() {
     load();
   }, [load]);
 
+  // โหลดใหม่ทุกครั้งที่ตารางเปลี่ยน ไม่เช่นนั้นประวัติจะค้างเป็นของเดิม
+  useEffect(() => {
+    if (!logsOpen) return;
+    schedulesApi
+      .changeLogs(id)
+      .then(setChangeLogs)
+      .catch((err) => setActionError(err instanceof ApiError ? err.message : 'โหลดประวัติการแก้ไขไม่สำเร็จ'));
+  }, [logsOpen, id, schedule?.assignments, schedule?.status]);
+
   // Poll สถานะงาน AI ทุก 2 วินาทีจนกว่าจะเสร็จ (SUCCEEDED/FAILED) — ADR-0002 "NestJS poll ผ่าน Job ID"
   useEffect(() => {
     if (!aiJob || aiJob.status === 'SUCCEEDED' || aiJob.status === 'FAILED') return;
@@ -173,14 +183,14 @@ export default function ScheduleDetailPage() {
   const canApprove = canApproveSchedule(user.role);
 
   /** บันทึกทีละวัน เพราะ API ตรวจกฎรายวัน; คืนข้อความเมื่อมีวันที่บันทึกไม่ได้ (วันที่สำเร็จแล้วยังอยู่) */
-  async function saveDays(userId: string, dates: string[], shiftTypeId: string | null): Promise<string | null> {
+  async function saveDays(userId: string, dates: string[], shiftTypeId: string | null, isOvertime?: boolean): Promise<string | null> {
     const failed: string[] = [];
     let message = '';
     for (const date of dates) {
       const existing = assignmentMap.get(`${userId}_${date}`);
       try {
         if (shiftTypeId) {
-          const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date });
+          const updated = await schedulesApi.upsertAssignment(schedule!.id, { userId, shiftTypeId, date, isOvertime });
           setSchedule((prev) => prev && { ...prev, assignments: [...prev.assignments.filter((a) => a.id !== updated.id), updated] });
         } else if (existing) {
           await schedulesApi.removeAssignment(schedule!.id, existing.id);
@@ -259,17 +269,6 @@ export default function ScheduleDetailPage() {
     setAiJob(null);
     setAiJobError(null);
     setExplainCell(null);
-  }
-
-  async function toggleChangeLogs() {
-    if (!logsOpen && changeLogs === null) {
-      try {
-        setChangeLogs(await schedulesApi.changeLogs(schedule!.id));
-      } catch (err) {
-        setActionError(err instanceof ApiError ? err.message : 'โหลดประวัติการแก้ไขไม่สำเร็จ');
-      }
-    }
-    setLogsOpen((v) => !v);
   }
 
   async function runWorkflow(action: 'submit' | 'approve' | 'publish' | 'sendBack') {
@@ -388,7 +387,7 @@ export default function ScheduleDetailPage() {
             ใช้กำลังคนที่คาดการณ์
           </label>
         )}
-        <Button variant="ghost" onClick={toggleChangeLogs}>
+        <Button variant="ghost" onClick={() => setLogsOpen((v) => !v)}>
           {logsOpen ? 'ซ่อนประวัติการแก้ไข' : 'ดูประวัติการแก้ไข'}
         </Button>
         {canExportSchedule(user.role) && (
@@ -411,7 +410,7 @@ export default function ScheduleDetailPage() {
       {conflictResult && (
         <Alert kind={conflictResult.is_valid ? 'success' : 'error'}>
           {conflictResult.is_valid ? (
-            'ไม่พบความขัดแย้งกับกฎระเบียบ Hard Constraint ใด ๆ'
+            'ไม่พบความขัดแย้งกับกฎการจัดเวร'
           ) : (
             <div>
               <p className="font-medium">พบความขัดแย้ง {conflictResult.violations.length} รายการ:</p>
@@ -451,7 +450,7 @@ export default function ScheduleDetailPage() {
           {aiJob.status === 'FAILED' && (
             <div>
               <Alert kind="error">
-                <p className="font-medium">AI จัดเวรให้ไม่สำเร็จ (Infeasible)</p>
+                <p className="font-medium">AI จัดเวรให้ไม่สำเร็จ</p>
                 <p className="mt-1">{aiJob.infeasibleReason?.explanation ?? 'เกิดข้อผิดพลาดไม่ทราบสาเหตุ'}</p>
                 {aiJob.infeasibleReason && aiJob.infeasibleReason.conflicting_rule_keys.length > 0 && (
                   <p className="mt-1 text-xs">
@@ -479,7 +478,7 @@ export default function ScheduleDetailPage() {
               </p>
               <div className="mb-3 flex flex-wrap gap-4 text-sm">
                 <div>
-                  <span className="text-ink-muted">ดัชนีความเป็นธรรม (Fairness): </span>
+                  <span className="text-ink-muted">ดัชนีความเป็นธรรม: </span>
                   <span className="font-medium">
                     {aiJob.resultPayload.quality_score?.fairness_index != null
                       ? `${(aiJob.resultPayload.quality_score.fairness_index * 100).toFixed(0)}%`
@@ -487,7 +486,7 @@ export default function ScheduleDetailPage() {
                   </span>
                 </div>
                 <div>
-                  <span className="text-ink-muted">Gini Coefficient: </span>
+                  <span className="text-ink-muted">ค่าความเหลื่อมล้ำ (0 = เท่ากันทุกคน): </span>
                   <span className="font-medium">
                     {aiJob.resultPayload.quality_score?.gini_coefficient?.toFixed(2) ?? '-'}
                   </span>
@@ -525,7 +524,7 @@ export default function ScheduleDetailPage() {
         <Card className="mb-4 border-l-4 border-violet-600">
           <div className="mb-1 flex items-center justify-between">
             <p className="font-medium">
-              เหตุผลของ AI — {explainCell.date} ({explainCell.shift_type_code})
+              เหตุผลของ AI — {formatDay(explainCell.date)} {shiftTypes.find((t) => t.code === explainCell.shift_type_code)?.name}
             </p>
             <button onClick={() => setExplainCell(null)} className="text-sm text-ink-muted hover:text-gray-700">
               ปิด ✕
@@ -556,9 +555,13 @@ export default function ScheduleDetailPage() {
             <ul className="space-y-2 text-sm">
               {changeLogs.map((log) => (
                 <li key={log.id} className="border-b border-gray-100 pb-2">
-                  <span className="text-ink-muted">{new Date(log.createdAt).toLocaleString('th-TH')}</span> —{' '}
-                  <span className="font-medium">{log.changeType}</span>
-                  {log.reason && <span className="text-gray-500"> ({log.reason})</span>}
+                  <p className="text-ink-muted">
+                    {formatDateTime(log.createdAt)} โดย <span className="font-medium text-ink">{log.changedBy}</span>
+                  </p>
+                  {log.details.map((d) => (
+                    <p key={d}>{d}</p>
+                  ))}
+                  {log.reason && <p className="text-gray-600">เหตุผล: {log.reason}</p>}
                 </li>
               ))}
             </ul>
@@ -577,6 +580,7 @@ export default function ScheduleDetailPage() {
           const proposal = previewMap.get(key);
           return {
             shift: assignmentMap.get(key)?.shiftType,
+            overtime: assignmentMap.get(key)?.isOvertime,
             proposed: proposal && shiftTypes.find((t) => t.code === proposal.shift_type_code),
             onLeave: isOnLeave(userId, date),
             off: scheduled.has(userId),
@@ -609,6 +613,7 @@ export default function ScheduleDetailPage() {
               person={openCell.person}
               date={openCell.date}
               shift={openAssignment.shiftType}
+              overtime={openAssignment.isOvertime}
               wardName={schedule.ward?.name}
               onClose={closeCell}
               onEdit={editable ? () => setOpenCell({ ...openCell, mode: 'edit' }) : undefined}
@@ -626,9 +631,10 @@ export default function ScheduleDetailPage() {
               person={openCell.person}
               date={openCell.date}
               current={openAssignment?.shiftType}
+              currentOvertime={openAssignment?.isOvertime}
               shiftTypes={shiftTypes}
               occupied={new Set(schedule.assignments.filter((a) => a.userId === openCell.person.id).map((a) => a.date.slice(0, 10)))}
-              onSave={(dates, shiftTypeId) => saveDays(openCell.person.id, dates, shiftTypeId)}
+              onSave={(dates, shiftTypeId, isOvertime) => saveDays(openCell.person.id, dates, shiftTypeId, isOvertime)}
               onClose={closeCell}
             />
           )}
@@ -644,6 +650,7 @@ export default function ScheduleDetailPage() {
               <th className="px-4 py-2">บุคลากร</th>
               <th className="px-4 py-2">จำนวนเวร</th>
               <th className="px-4 py-2">ชั่วโมงรวม</th>
+              <th className="px-4 py-2">เวร OT</th>
               {shiftTypes.map((s) => (
                 <th key={s.id} className="px-4 py-2">
                   {s.name}
@@ -659,6 +666,7 @@ export default function ScheduleDetailPage() {
                 </td>
                 <td className="px-4 py-2">{row.totalShifts}</td>
                 <td className="px-4 py-2">{row.totalHours.toFixed(1)}</td>
+                <td className="px-4 py-2">{row.overtimeShifts}</td>
                 {shiftTypes.map((s) => (
                   <td key={s.id} className="px-4 py-2">
                     {row.byShiftTypeCode[s.code] ?? 0}

@@ -8,7 +8,7 @@ interface WardScopedActor {
 /** HEAD_NURSE เข้าถึงได้เฉพาะ Ward ของตนเอง (SUPER_ADMIN/WARD_ADMIN ไม่จำกัด) */
 export function assertWardScope(wardId: string, actor: WardScopedActor): void {
   if (actor.role === 'HEAD_NURSE' && wardId !== actor.wardId) {
-    throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงตารางเวรของ Ward อื่น');
+    throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงตารางเวรของหอผู้ป่วยอื่น');
   }
 }
 

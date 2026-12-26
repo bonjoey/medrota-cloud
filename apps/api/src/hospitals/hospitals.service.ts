@@ -41,6 +41,7 @@ export class HospitalsService {
         timezone: dto.timezone,
         minHoursPerMonth: dto.minHoursPerMonth,
         maxHoursPerMonth: dto.maxHoursPerMonth,
+        reportSigners: dto.reportSigners as object[] | undefined,
       },
     });
 

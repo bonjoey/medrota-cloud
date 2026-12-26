@@ -204,7 +204,7 @@ export class UsersService {
   /** ป้องกัน HeadNurse แก้ไข/ระงับบัญชีของบุคลากรนอก Ward ตนเอง (FR-A02 resource-level scoping) */
   private assertWardScope(targetWardId: string | null | undefined, actor: ActorContext) {
     if (actor.role === 'HEAD_NURSE' && targetWardId !== actor.wardId) {
-      throw new ForbiddenException('ไม่มีสิทธิ์จัดการบุคลากรนอก Ward ของตน');
+      throw new ForbiddenException('ไม่มีสิทธิ์จัดการบุคลากรนอกหอผู้ป่วยของตน');
     }
   }
 

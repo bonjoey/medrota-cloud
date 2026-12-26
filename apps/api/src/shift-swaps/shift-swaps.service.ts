@@ -9,6 +9,7 @@ import { CurrentUserPayload } from '../common/decorators/current-user.decorator'
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
 import { fetchApprovedLeavesPayload } from '../common/utils/approved-leaves.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { dateKeyOf, thaiDay } from '../common/utils/zoned-time.util';
 
 /**
  * FR-U03, FR-A12, BP-02 (MVP 3 Sprint 9): แลกเวรระหว่างบุคลากร 2 คน
@@ -25,6 +26,13 @@ import { NotificationsService } from '../notifications/notifications.service';
  * (เช่น สลับประเภทเวรวันเดียวกัน) — ลบทั้งคู่ก่อนค่อยสร้างใหม่จึงไม่ชนกันเองไม่ว่าวันจะ
  * ตรงกันหรือไม่
  */
+/** ข้อมูลเวรที่แสดงบนการ์ดคำขอ ให้ผู้ตอบรับและผู้อนุมัติเห็นว่าแลกเวรไหนกับเวรไหน */
+const shiftOf = (a: { date: Date; isOvertime: boolean; shiftType: { name: string } }) => ({
+  date: dateKeyOf(a.date),
+  shiftName: a.shiftType.name,
+  isOvertime: a.isOvertime,
+});
+
 @Injectable()
 export class ShiftSwapsService {
   constructor(
@@ -81,6 +89,7 @@ export class ShiftSwapsService {
         requesterAssignmentId: requesterAssignment.id,
         counterpartyAssignmentId: counterpartyAssignment.id,
         constraintCheckResult: constraintCheckResult as object,
+        shifts: { requester: shiftOf(requesterAssignment), counterparty: shiftOf(counterpartyAssignment) },
       },
     });
 
@@ -88,11 +97,7 @@ export class ShiftSwapsService {
       userId: counterpartyAssignment.userId,
       category: 'SWAP_REQUEST',
       title: 'มีคนขอแลกเวรกับคุณ',
-      body: `${requesterAssignment.user.fullName} เสนอแลกเวรวันที่ ${requesterAssignment.date
-        .toISOString()
-        .slice(0, 10)} (${requesterAssignment.shiftType.code}) กับเวรของคุณวันที่ ${counterpartyAssignment.date
-        .toISOString()
-        .slice(0, 10)} (${counterpartyAssignment.shiftType.code})`,
+      body: `${requesterAssignment.user.fullName} เสนอ${requesterAssignment.shiftType.name} วันที่ ${thaiDay(dateKeyOf(requesterAssignment.date))} แลกกับ${counterpartyAssignment.shiftType.name}ของคุณ วันที่ ${thaiDay(dateKeyOf(counterpartyAssignment.date))}`,
       relatedEntityType: 'ShiftSwapRequest',
       relatedEntityId: swap.id,
     });
@@ -194,7 +199,7 @@ export class ShiftSwapsService {
       swap.requester.primaryWardId !== actor.wardId &&
       swap.counterparty.primaryWardId !== actor.wardId
     ) {
-      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงคำขอแลกเวรของ Ward อื่น');
+      throw new ForbiddenException('ไม่มีสิทธิ์เข้าถึงคำขอแลกเวรของหอผู้ป่วยอื่น');
     }
     return swap;
   }
@@ -209,7 +214,7 @@ export class ShiftSwapsService {
       where.OR = [{ requester: { primaryWardId: actor.wardId } }, { counterparty: { primaryWardId: actor.wardId } }];
     }
 
-    return this.prisma.shiftSwapRequest.findMany({
+    const swaps = await this.prisma.shiftSwapRequest.findMany({
       where,
       include: {
         requester: { select: { id: true, fullName: true, employeeCode: true } },
@@ -217,6 +222,14 @@ export class ShiftSwapsService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    // คำขอเก่าที่ยังไม่มี shifts อ่านจากเวรปัจจุบันแทน
+    const missing = swaps.filter((s) => !s.shifts).flatMap((s) => [s.requesterAssignmentId, s.counterpartyAssignmentId]);
+    const live = await this.prisma.scheduleAssignment.findMany({ where: { id: { in: missing } }, include: { shiftType: true } });
+    const byId = new Map(live.map((a) => [a.id, shiftOf(a)]));
+    return swaps.map((s) => ({
+      ...s,
+      shifts: s.shifts ?? { requester: byId.get(s.requesterAssignmentId) ?? null, counterparty: byId.get(s.counterpartyAssignmentId) ?? null },
+    }));
   }
 
   async findOne(id: string, actor: CurrentUserPayload) {
@@ -309,8 +322,8 @@ export class ShiftSwapsService {
         },
       });
       await Promise.all([
-        this.notifyDecision(swap.requesterId, id, false, dto.rejectionReason ?? 'Admin ปฏิเสธการแลกเวร'),
-        this.notifyDecision(swap.counterpartyId, id, false, dto.rejectionReason ?? 'Admin ปฏิเสธการแลกเวร'),
+        this.notifyDecision(swap.requesterId, id, false, dto.rejectionReason ?? 'ผู้ดูแลปฏิเสธการแลกเวร'),
+        this.notifyDecision(swap.counterpartyId, id, false, dto.rejectionReason ?? 'ผู้ดูแลปฏิเสธการแลกเวร'),
       ]);
       await this.auditLog.record({
         hospitalId: actor.hospitalId,
@@ -326,9 +339,9 @@ export class ShiftSwapsService {
     const [requesterAssignment, counterpartyAssignment] = await Promise.all([
       this.prisma.scheduleAssignment.findUniqueOrThrow({
         where: { id: swap.requesterAssignmentId },
-        include: { schedule: true },
+        include: { schedule: true, shiftType: true },
       }),
-      this.prisma.scheduleAssignment.findUniqueOrThrow({ where: { id: swap.counterpartyAssignmentId } }),
+      this.prisma.scheduleAssignment.findUniqueOrThrow({ where: { id: swap.counterpartyAssignmentId }, include: { shiftType: true } }),
     ]);
     assertWardScope(requesterAssignment.schedule.wardId, actor);
 
@@ -355,6 +368,7 @@ export class ShiftSwapsService {
           shiftTypeId: requesterAssignment.shiftTypeId,
           date: requesterAssignment.date,
           isManualOverride: true,
+          isOvertime: requesterAssignment.isOvertime,
         },
       });
       await tx.scheduleAssignment.create({
@@ -364,6 +378,7 @@ export class ShiftSwapsService {
           shiftTypeId: counterpartyAssignment.shiftTypeId,
           date: counterpartyAssignment.date,
           isManualOverride: true,
+          isOvertime: counterpartyAssignment.isOvertime,
         },
       });
       await tx.scheduleChangeLog.create({
@@ -382,6 +397,7 @@ export class ShiftSwapsService {
           decidedById: actor.userId,
           decidedAt: new Date(),
           constraintCheckResult: freshCheck as object,
+          shifts: { requester: shiftOf(requesterAssignment), counterparty: shiftOf(counterpartyAssignment) },
         },
       });
     });

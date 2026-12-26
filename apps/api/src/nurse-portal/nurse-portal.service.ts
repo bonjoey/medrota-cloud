@@ -24,7 +24,7 @@ export class NursePortalService {
 
   private requireOwnWard(actor: ActorContext): string {
     if (!actor.wardId) {
-      throw new BadRequestException('บัญชีนี้ยังไม่ได้กำหนด Ward หลัก กรุณาติดต่อ Admin');
+      throw new BadRequestException('บัญชีนี้ยังไม่ได้กำหนดหอผู้ป่วยหลัก กรุณาติดต่อผู้ดูแลระบบ');
     }
     return actor.wardId;
   }
@@ -90,6 +90,7 @@ export class NursePortalService {
       date: a.date,
       shiftTypeCode: a.shiftType.code,
       shiftTypeName: a.shiftType.name,
+      isOvertime: a.isOvertime,
       startTime: a.shiftType.startTime,
       endTime: a.shiftType.endTime,
       crossesMidnight: a.shiftType.crossesMidnight,

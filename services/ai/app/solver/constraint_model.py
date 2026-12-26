@@ -271,7 +271,7 @@ class HardConstraintBuilder:
                         lit = self._assume(
                             "MIN_REST_HOURS",
                             f"{u} ขึ้นเวร {nc} วันที่ {d.isoformat()} แล้วต้องไม่ขึ้นเวร {mc} "
-                            f"วันที่ {next_day.isoformat()} ทันที (พักไม่ครบเกณฑ์ขั้นต่ำ — Quick Return)",
+                            f"วันที่ {next_day.isoformat()} ทันที (พักไม่ครบเกณฑ์ขั้นต่ำ)",
                         )
                         self.model.Add(self.x[(u, d, nc)] + self.x[(u, next_day, mc)] <= 1).OnlyEnforceIf(lit)
 
@@ -568,7 +568,7 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
                 reasons.append(f"คาดการณ์ผู้ป่วยแล้วเวรนี้ต้องใช้ {need} คน")
 
             if "NIGHT_SHIFT_FAIRNESS" in soft_rule_keys and sc in night_codes:
-                reasons.append("นับรวมในดัชนีความเป็นธรรมของเวรดึก (NIGHT_SHIFT_FAIRNESS)")
+                reasons.append("นับรวมในดัชนีความเป็นธรรมของเวรดึก")
 
             reasons.append("ไม่มีวันลาที่อนุมัติทับช่วงนี้")
 
@@ -639,7 +639,7 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
                 + "; ".join(explanations[:10])
             ),
             suggested_relaxations=[
-                "ยืมกำลังคนจาก Ward อื่นมาเสริมในช่วงที่ขาด",
+                "ยืมกำลังคนจากหอผู้ป่วยอื่นมาเสริมในช่วงที่ขาด",
                 "ขออนุมัติผ่อนผันเกณฑ์เฉพาะกรณีจากผู้บริหาร",
                 "พิจารณาเปิดเวรพิเศษ (Overtime) เพิ่มเติม",
             ],
@@ -766,7 +766,7 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
                                 message=(
                                     f"{uid} ขึ้นเวร {cur.shift_type_code} วันที่ {cur.date.isoformat()} แล้วขึ้นเวร "
                                     f"{nxt.shift_type_code} วันที่ {nxt.date.isoformat()} ทันที "
-                                    "(พักไม่ครบเกณฑ์ขั้นต่ำ — Quick Return)"
+                                    "(พักไม่ครบเกณฑ์ขั้นต่ำ)"
                                 ),
                                 locations=[
                                     ConflictLocation(

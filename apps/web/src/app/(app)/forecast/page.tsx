@@ -153,6 +153,10 @@ export default function ForecastPage() {
 
 function Result({ detail, run }: { detail: ForecastDetail; run: NonNullable<ForecastDetail['run']> }) {
   const m = run.metrics;
+  const [shiftNames, setShiftNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    shiftTypesApi.list().then((list) => setShiftNames(Object.fromEntries(list.map((s) => [s.code, s.name])))).catch(() => undefined);
+  }, []);
   const better = m.mape !== null && m.baseline_mape ? Math.round((1 - m.mape / m.baseline_mape) * 100) : null;
   const usesModel = run.modelVersion.startsWith('lightgbm');
   const factors = Object.entries(run.featureImportance)
@@ -258,7 +262,7 @@ function Result({ detail, run }: { detail: ForecastDetail; run: NonNullable<Fore
                 <th className="px-3 py-2 text-right font-medium">P90</th>
                 {Object.keys(run.points[0]?.required ?? {}).map((c) => (
                   <th key={c} className="px-3 py-2 font-medium">
-                    {c}
+                    {shiftNames[c] ?? c}
                   </th>
                 ))}
               </tr>

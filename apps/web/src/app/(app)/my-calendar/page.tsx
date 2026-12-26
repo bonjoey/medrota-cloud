@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, nursePortalApi, type CalendarEntry } from '@/lib/api-client';
-import { styleOfShift } from '@/lib/shift-style';
+import { OVERTIME_TEXT, styleOfShift } from '@/lib/shift-style';
 import { PeriodPicker } from '@/components/period-picker';
 import { Alert, Card, EmptyState, PageHeader, Spinner } from '@/components/ui';
 
@@ -71,11 +71,14 @@ export default function MyCalendarPage() {
                   {entry && (
                     <div
                       className="mt-1 truncate rounded border-l-[3px] px-1 py-0.5 font-medium"
-                      style={{ background: styleOfShift(entry).bg, borderColor: styleOfShift(entry).bar, color: styleOfShift(entry).text }}
-                      title={`${entry.shiftTypeName} ${entry.startTime}-${entry.endTime}`}
+                      style={{ background: styleOfShift(entry).bg, borderColor: styleOfShift(entry).bar, color: entry.isOvertime ? OVERTIME_TEXT : styleOfShift(entry).text }}
+                      title={`${entry.shiftTypeName}${entry.isOvertime ? ' (OT)' : ''} ${entry.startTime}-${entry.endTime}`}
                     >
                       <span className="sm:hidden">{styleOfShift(entry).letter}</span>
-                      <span className="hidden sm:inline">{entry.shiftTypeName}</span>
+                      <span className="hidden sm:inline">
+                        {entry.shiftTypeName}
+                        {entry.isOvertime && ' (OT)'}
+                      </span>
                     </div>
                   )}
                 </div>

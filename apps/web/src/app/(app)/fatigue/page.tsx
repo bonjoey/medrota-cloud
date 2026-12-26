@@ -164,6 +164,11 @@ function TeamView({ period }: { period: Period }) {
               <p className="mt-1 text-sm">
                 เสี่ยงที่สุดวันที่ {formatDay(a!.peakDate)} ({a!.peakScore} คะแนน{a!.isEstimate ? ' ประมาณจากแผน' : ''})
               </p>
+              {p.peakScore > a!.peakScore && (
+                <p className="mt-1 text-sm text-gray-600">
+                  คะแนนสูงสุดของเดือนคือ {p.peakScore} แต่วันที่ {formatDay(a!.peakDate)} มีระดับความเสี่ยงสูงกว่า จากสาเหตุด้านล่าง
+                </p>
+              )}
               <ul className="mt-1 list-disc pl-5 text-sm text-gray-700">
                 {a!.causes.map((c) => (
                   <li key={c}>{c}</li>

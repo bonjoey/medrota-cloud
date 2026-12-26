@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { canApproveLeave } from '@/lib/roles';
-import { ApiError, leavesApi, type LeaveRequestRecord, type LeaveType } from '@/lib/api-client';
+import { ApiError, leavesApi, type LeaveBalance, type LeaveRequestRecord, type LeaveType } from '@/lib/api-client';
+import { formatDay } from '@/lib/overtime-format';
 import { ReplacementPanel } from '@/components/replacement-panel';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
@@ -14,6 +15,8 @@ const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
   EMERGENCY: 'ลาฉุกเฉิน',
   OTHER: 'อื่น ๆ',
 };
+
+const BALANCE_TYPES = ['VACATION', 'SICK', 'PERSONAL'] as const;
 
 const STATUS_COLORS: Record<string, string> = {
   PENDING: '#D97706',
@@ -33,6 +36,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default function LeavesPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<LeaveRequestRecord[]>([]);
+  const [balance, setBalance] = useState<LeaveBalance | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -45,7 +49,9 @@ export default function LeavesPage() {
     setLoading(true);
     setError(null);
     try {
-      setItems(await leavesApi.list());
+      const [list, left] = await Promise.all([leavesApi.list(), leavesApi.balance()]);
+      setItems(list);
+      setBalance(left);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
     } finally {
@@ -100,6 +106,16 @@ export default function LeavesPage() {
         <Spinner />
       ) : (
         <div className="space-y-6">
+          {balance && (
+            <section aria-label="วันลาคงเหลือของฉัน" className="flex flex-wrap gap-3">
+              {BALANCE_TYPES.map((t) => (
+                <Card key={t} className="min-w-32">
+                  <p className="text-sm text-ink-muted">{LEAVE_TYPE_LABELS[t]}คงเหลือ</p>
+                  <p className="text-xl font-semibold">{balance[t]} วัน</p>
+                </Card>
+              ))}
+            </section>
+          )}
           {canApprove && (
             <section>
               <h2 className="mb-2 text-sm font-semibold text-gray-600">รออนุมัติ ({pendingApprovals.length})</h2>
@@ -170,6 +186,7 @@ export default function LeavesPage() {
 
       {showForm && (
         <CreateLeaveModal
+          balance={balance}
           onClose={() => setShowForm(false)}
           onCreated={() => {
             setShowForm(false);
@@ -217,12 +234,13 @@ function LeaveCard({
             )}
           </p>
           <p className="mt-1 text-sm text-gray-500">
-            {leave.startDate.slice(0, 10)} – {leave.endDate.slice(0, 10)}
+            {formatDay(leave.startDate)}
+            {leave.endDate.slice(0, 10) !== leave.startDate.slice(0, 10) && ` – ${formatDay(leave.endDate)}`} {Number(leave.startDate.slice(0, 4)) + 543}
           </p>
           <p className="mt-1 text-sm text-gray-700">{leave.reason}</p>
           {understaffed.length > 0 && (
             <p className="mt-2 text-xs text-risk-critical">
-              ⚠ อาจทำให้ขาดคนขั้นต่ำ {understaffed.length} เวร (เช่น {understaffed[0].date} {understaffed[0].shiftTypeCode}:
+              ⚠ อาจทำให้ขาดคนขั้นต่ำ {understaffed.length} เวร (เช่น {formatDay(understaffed[0].date)} {understaffed[0].shiftName ?? understaffed[0].shiftTypeCode}:
               เหลือ {understaffed[0].currentCount}/{understaffed[0].minimumRequired})
             </p>
           )}
@@ -240,12 +258,13 @@ function LeaveCard({
   );
 }
 
-function CreateLeaveModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function CreateLeaveModal({ balance, onClose, onCreated }: { balance: LeaveBalance | null; onClose: () => void; onCreated: () => void }) {
   const [leaveType, setLeaveType] = useState<LeaveType>('VACATION');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
   const [isEmergency, setIsEmergency] = useState(false);
+  const left = balance?.[leaveType as keyof LeaveBalance];
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -279,6 +298,7 @@ function CreateLeaveModal({ onClose, onCreated }: { onClose: () => void; onCreat
               </option>
             ))}
           </select>
+          {left !== undefined && <p className="text-sm text-ink-muted">คงเหลือ {left} วัน</p>}
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="วันที่เริ่มลา">

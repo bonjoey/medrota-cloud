@@ -446,7 +446,7 @@ export class FatigueService {
   async decide(id: string, dto: DecideAlertDto, actor: CurrentUserPayload) {
     const wardId = this.assertHeadNurse(actor);
     const alert = await this.prisma.fatigueAlert.findFirst({ where: { id, wardId } });
-    if (!alert) throw new NotFoundException('ไม่พบการแจ้งเตือนนี้ใน Ward ของคุณ');
+    if (!alert) throw new NotFoundException('ไม่พบการแจ้งเตือนนี้ในหอผู้ป่วยของคุณ');
     if (alert.userId === actor.userId) throw new ForbiddenException('ตัดสินการแจ้งเตือนของตนเองไม่ได้');
     const updated = await this.prisma.fatigueAlert.update({
       where: { id },
@@ -457,7 +457,7 @@ export class FatigueService {
   }
 
   async requestReview(p: Period, note: string, actor: CurrentUserPayload) {
-    if (!actor.wardId) throw new BadRequestException('บัญชีนี้ยังไม่ได้กำหนด Ward หลัก');
+    if (!actor.wardId) throw new BadRequestException('บัญชีนี้ยังไม่ได้กำหนดหอผู้ป่วยหลัก');
     const review = await this.prisma.fatigueReviewRequest.create({ data: { ...p, note, userId: actor.userId } });
     const heads = await this.prisma.user.findMany({
       where: { role: 'HEAD_NURSE', primaryWardId: actor.wardId, status: 'ACTIVE', id: { not: actor.userId } },
@@ -479,7 +479,7 @@ export class FatigueService {
   async answerReview(id: string, response: string, actor: CurrentUserPayload) {
     const wardId = this.assertHeadNurse(actor);
     const review = await this.prisma.fatigueReviewRequest.findFirst({ where: { id, user: { primaryWardId: wardId } } });
-    if (!review) throw new NotFoundException('ไม่พบคำขอทบทวนนี้ใน Ward ของคุณ');
+    if (!review) throw new NotFoundException('ไม่พบคำขอทบทวนนี้ในหอผู้ป่วยของคุณ');
     if (review.userId === actor.userId) throw new ForbiddenException('ตอบคำขอของตนเองไม่ได้');
     const updated = await this.prisma.fatigueReviewRequest.update({
       where: { id },

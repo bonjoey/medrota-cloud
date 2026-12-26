@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { canManageHospitalSettings } from '@/lib/roles';
 import { ApiError, hospitalApi, type Hospital } from '@/lib/api-client';
 import { Alert, Button, Card, Field, PageHeader, Spinner, inputClass } from '@/components/ui';
+import { SignersEditor, signersOf } from '@/components/signers-editor';
 
 /** FR-A05: ตั้งค่าโรงพยาบาล/นโยบายองค์กร (SUPER_ADMIN เท่านั้น) */
 export default function HospitalSettingsPage() {
@@ -42,8 +43,10 @@ export default function HospitalSettingsPage() {
         timezone: hospital.timezone,
         minHoursPerMonth: hospital.minHoursPerMonth ?? undefined,
         maxHoursPerMonth: hospital.maxHoursPerMonth ?? undefined,
+        reportSigners: signersOf(hospital.reportSigners),
       });
       setHospital(updated);
+      window.dispatchEvent(new Event('hospital-changed'));
       setSuccess('บันทึกการตั้งค่าเรียบร้อย');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'บันทึกไม่สำเร็จ');
@@ -109,6 +112,12 @@ export default function HospitalSettingsPage() {
                 />
               </Field>
             </div>
+            <SignersEditor
+              value={signersOf(hospital.reportSigners)}
+              slots={[0, 1, 2, 3]}
+              hint="ใช้กับทุกหอ ถ้าหอไหนมีผู้ลงนามช่องที่ 1 หรือ 2 ต่างไป ให้ตั้งที่หน้าหอผู้ป่วย ถ้าเว้นชื่อว่าง รายงานจะเป็นเส้นประให้เขียนเอง"
+              onChange={(reportSigners) => setHospital({ ...hospital, reportSigners })}
+            />
             <div className="flex justify-end pt-2">
               <Button type="submit" disabled={saving}>
                 {saving ? 'กำลังบันทึก...' : 'บันทึก'}

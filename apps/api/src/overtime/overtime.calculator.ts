@@ -32,6 +32,8 @@ export interface AssignmentInput {
   endTime: string;
   crossesMidnight: boolean;
   multiplier: number;
+  /** ติ๊ก OT ไว้ในตารางเวร: ชั่วโมงที่ทำจริงทั้งเวรเป็น OT */
+  isOvertime?: boolean;
 }
 
 export interface AttendanceInput {
@@ -230,7 +232,7 @@ export function calculateMonth(input: CalculationInput): CalculatedLine[] {
       actualMinutes: regular + extra,
       lateMinutes: late > policy.graceMinutes ? late : 0,
       earlyLeaveMinutes: early > policy.graceMinutes ? early : 0,
-      calculatedOtMinutes: policy.method === 'AFTER_SHIFT' ? extra : 0,
+      calculatedOtMinutes: p.a.isOvertime ? roundOt(regular, policy) + extra : policy.method === 'AFTER_SHIFT' ? extra : 0,
       needsReview: false,
     });
   });
@@ -244,7 +246,9 @@ export function calculateMonth(input: CalculationInput): CalculatedLine[] {
   // 4) แบบสะสมทั้งเดือน: ชั่วโมงส่วนที่เกินมาตรฐาน นับไล่ตามวันที่ ใช้ตัวคูณของเวรที่ทำให้เกิน
   if (policy.method === 'MONTHLY_THRESHOLD') {
     let remaining = policy.monthlyStandardMinutes ?? 0;
-    for (const line of lines.filter((l) => l.kind === 'WORKED')) {
+    // เวรที่ติ๊ก OT เป็น OT อยู่แล้ว ไม่นำมากินชั่วโมงมาตรฐานของเดือน
+    const overtimeShiftIds = new Set(input.assignments.filter((a) => a.isOvertime).map((a) => a.id));
+    for (const line of lines.filter((l) => l.kind === 'WORKED' && !overtimeShiftIds.has(l.assignmentId ?? ''))) {
       const used = Math.min(remaining, line.actualMinutes);
       remaining -= used;
       line.calculatedOtMinutes = line.actualMinutes - used;

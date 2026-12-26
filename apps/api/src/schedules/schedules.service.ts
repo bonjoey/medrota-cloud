@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpsertAssignmentDto } from './dto/upsert-assignment.dto';
+import { presentChangeLogs, STATUS_LABELS } from './change-log.presenter';
 import { nameViolations } from '../common/utils/staff-names.util';
 import { computeShiftHours } from '../common/utils/shift-time.util';
 import { assertWardScope, preferWardSpecificRules } from '../common/utils/scheduling-rules.util';
@@ -45,14 +46,14 @@ export class SchedulesService {
     const ward = await this.prisma.ward.findFirst({
       where: { id: dto.wardId, hospitalId: actor.hospitalId },
     });
-    if (!ward) throw new NotFoundException('ไม่พบ Ward ที่ระบุ');
+    if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วยที่ระบุ');
     assertWardScope(dto.wardId, actor);
 
     const existing = await this.prisma.schedule.findUnique({
       where: { wardId_month_year: { wardId: dto.wardId, month: dto.month, year: dto.year } },
     });
     if (existing) {
-      throw new ConflictException('มีตารางเวรของ Ward นี้ในเดือน/ปีนี้อยู่แล้ว');
+      throw new ConflictException('มีตารางเวรของหอผู้ป่วยนี้ในเดือน/ปีนี้อยู่แล้ว');
     }
 
     const schedule = await this.prisma.schedule.create({
@@ -127,13 +128,14 @@ export class SchedulesService {
   private computeSummary(
     assignments: Array<{
       userId: string;
+      isOvertime: boolean;
       user: { id: string; fullName: string; employeeCode: string };
       shiftType: { code: string; startTime: string; endTime: string; crossesMidnight: boolean };
     }>,
   ) {
     const byUser = new Map<
       string,
-      { userId: string; fullName: string; employeeCode: string; totalShifts: number; totalHours: number; byShiftTypeCode: Record<string, number> }
+      { userId: string; fullName: string; employeeCode: string; totalShifts: number; totalHours: number; overtimeShifts: number; byShiftTypeCode: Record<string, number> }
     >();
 
     for (const a of assignments) {
@@ -144,11 +146,13 @@ export class SchedulesService {
           employeeCode: a.user.employeeCode,
           totalShifts: 0,
           totalHours: 0,
+          overtimeShifts: 0,
           byShiftTypeCode: {},
         });
       }
       const row = byUser.get(a.userId)!;
       row.totalShifts += 1;
+      if (a.isOvertime) row.overtimeShifts += 1;
       row.totalHours += computeShiftHours(a.shiftType.startTime, a.shiftType.endTime, a.shiftType.crossesMidnight);
       row.byShiftTypeCode[a.shiftType.code] = (row.byShiftTypeCode[a.shiftType.code] ?? 0) + 1;
     }
@@ -164,10 +168,11 @@ export class SchedulesService {
   /** FR-A09: ประวัติการแก้ไขตารางเวร (ผู้แก้ไข + เวลา + ก่อน/หลัง) */
   async changeLogs(id: string, actor: ActorContext) {
     await this.getScheduleOrThrow(id, actor);
-    return this.prisma.scheduleChangeLog.findMany({
+    const logs = await this.prisma.scheduleChangeLog.findMany({
       where: { scheduleId: id },
       orderBy: { createdAt: 'desc' },
     });
+    return presentChangeLogs(this.prisma, actor.hospitalId, logs);
   }
 
   /** FR-A08/FR-A09: กำหนด/แก้ไขเวร 1 ช่อง — ห้ามแก้ตารางที่ Published แล้ว */
@@ -196,7 +201,7 @@ export class SchedulesService {
 
     if (existing && existing.scheduleId !== scheduleId) {
       throw new ConflictException(
-        `${user.fullName} มีเวรมอบหมายในวันนี้อยู่แล้วในตารางเวรอื่น (ห้ามมอบหมายเวรซ้อนทับ — NO_DOUBLE_BOOKING)`,
+        `${user.fullName} มีเวรมอบหมายในวันนี้อยู่แล้วในตารางเวรอื่น (1 คนขึ้นได้วันละ 1 เวร)`,
       );
     }
 
@@ -205,7 +210,7 @@ export class SchedulesService {
       const before = existing;
       assignment = await this.prisma.scheduleAssignment.update({
         where: { id: existing.id },
-        data: { shiftTypeId: dto.shiftTypeId, isManualOverride: true },
+        data: { shiftTypeId: dto.shiftTypeId, isManualOverride: true, isOvertime: dto.isOvertime ?? existing.isOvertime },
         include: { shiftType: true, user: { select: { fullName: true, employeeCode: true } } },
       });
       await this.prisma.scheduleChangeLog.create({
@@ -225,6 +230,7 @@ export class SchedulesService {
           shiftTypeId: dto.shiftTypeId,
           date: assignmentDate,
           isManualOverride: true,
+          isOvertime: dto.isOvertime ?? false,
         },
         include: { shiftType: true, user: { select: { fullName: true, employeeCode: true } } },
       });
@@ -375,7 +381,7 @@ export class SchedulesService {
   async sendBackToDraft(id: string, actor: ActorContext, reason: string) {
     const schedule = await this.getScheduleOrThrow(id, actor);
     if (schedule.status !== 'REVIEW' && schedule.status !== 'APPROVED') {
-      throw new ConflictException('ตีกลับได้เฉพาะตารางที่อยู่ในสถานะ Review หรือ Approved เท่านั้น');
+      throw new ConflictException('ตีกลับได้เฉพาะตารางที่รอตรวจทานหรืออนุมัติแล้วเท่านั้น');
     }
     return this.transition(id, actor, schedule.status, 'DRAFT', 'STATUS_CHANGE', reason);
   }
@@ -391,7 +397,7 @@ export class SchedulesService {
     const schedule = await this.getScheduleOrThrow(id, actor);
     if (schedule.status !== fromStatus) {
       throw new ConflictException(
-        `ไม่สามารถเปลี่ยนสถานะจาก ${schedule.status} เป็น ${toStatus} ได้ (ต้องอยู่ในสถานะ ${fromStatus} ก่อน)`,
+        `สถานะตารางเปลี่ยนไปแล้ว (ตอนนี้${STATUS_LABELS[schedule.status]}) กรุณาโหลดหน้าใหม่`,
       );
     }
 
