@@ -12,15 +12,15 @@ SHIFT_TYPES = [
 
 
 def _base_request(assignments, rules, **overrides) -> ConflictCheckRequest:
-    defaults = dict(
-        hospital_id="h1",
-        ward_id="w1",
-        month=1,
-        year=2026,
-        assignments=assignments,
-        shift_types=SHIFT_TYPES,
-        rules=rules,
-    )
+    defaults = {
+        "hospital_id": "h1",
+        "ward_id": "w1",
+        "month": 1,
+        "year": 2026,
+        "assignments": assignments,
+        "shift_types": SHIFT_TYPES,
+        "rules": rules,
+    }
     defaults.update(overrides)
     return ConflictCheckRequest(**defaults)
 

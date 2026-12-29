@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { dutyFilter, fetchLeaveDays } from '../common/utils/leave-days.util';
 import { monthRange } from '../common/utils/zoned-time.util';

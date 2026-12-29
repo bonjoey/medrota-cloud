@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface RecordAuditLogInput {
@@ -31,8 +32,8 @@ export class AuditLogService {
         action: input.action,
         entityType: input.entityType,
         entityId: input.entityId,
-        beforeJson: input.beforeJson as any,
-        afterJson: input.afterJson as any,
+        beforeJson: input.beforeJson as Prisma.InputJsonValue,
+        afterJson: input.afterJson as Prisma.InputJsonValue,
         ipAddress: input.ipAddress,
       },
     });

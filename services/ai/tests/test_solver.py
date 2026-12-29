@@ -21,18 +21,18 @@ SHIFT_TYPES = [
 
 
 def _base_request(**overrides) -> ScheduleSuggestRequest:
-    defaults = dict(
-        hospital_id="h1",
-        ward_id="w1",
-        month=1,
-        year=2026,
-        staff=[
+    defaults = {
+        "hospital_id": "h1",
+        "ward_id": "w1",
+        "month": 1,
+        "year": 2026,
+        "staff": [
             StaffMember(user_id="u1", position_level="RN", ward_id="w1"),
             StaffMember(user_id="u2", position_level="RN", ward_id="w1"),
             StaffMember(user_id="u3", position_level="PN", ward_id="w1"),
         ],
-        shift_types=SHIFT_TYPES,
-        rules=[
+        "shift_types": SHIFT_TYPES,
+        "rules": [
             SchedulingRule(
                 rule_key="MIN_STAFF_PER_SHIFT",
                 rule_type="HARD",
@@ -44,8 +44,8 @@ def _base_request(**overrides) -> ScheduleSuggestRequest:
                 parameters={"shiftCode": "NIGHT", "maxConsecutiveDays": 2},
             ),
         ],
-        time_limit_seconds=10,
-    )
+        "time_limit_seconds": 10,
+    }
     defaults.update(overrides)
     return ScheduleSuggestRequest(**defaults)
 
@@ -79,8 +79,9 @@ def test_min_staff_per_shift_is_respected():
 
 def _month_days_for(request: ScheduleSuggestRequest):
     """helper เพื่อ enumerate วันในเดือนเดียวกับที่ solver ใช้ (ไม่ import private เพื่อแยก concern)"""
-    from app.solver.constraint_model import HardConstraintBuilder
     from ortools.sat.python import cp_model
+
+    from app.solver.constraint_model import HardConstraintBuilder
 
     builder = HardConstraintBuilder(cp_model.CpModel(), request)
     return builder.days

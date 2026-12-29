@@ -172,9 +172,8 @@ export class AuthService {
 
   /** NFR-02: Refresh Token Rotation — ออก token คู่ใหม่, revoke ตัวเก่า, ตรวจการเล่นซ้ำ (replay) */
   async refresh(rawRefreshToken: string, ipAddress?: string) {
-    let payload: { sub: string };
     try {
-      payload = this.jwt.verify(rawRefreshToken, {
+      this.jwt.verify(rawRefreshToken, {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
       });
     } catch {

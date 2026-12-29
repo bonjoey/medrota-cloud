@@ -30,7 +30,7 @@
       "entrypoint": "Dockerfile",
       "command": ["python", "-m", "app.worker"],
       "instances": { "sin1": 1 },
-      "resources": { "requests": { "memory": "4Gi" } },
+      "resources": { "requests": { "memory": "1Gi" } },
       "terminationGracePeriodSeconds": 120
     }
   }
