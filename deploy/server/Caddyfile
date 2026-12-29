@@ -1,0 +1,12 @@
+{$SITE_DOMAIN} {
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+
+	# ส่งตรงไป api ไม่ผ่าน web เพื่อให้ Audit Log เห็น IP จริงของผู้ใช้ (trust proxy = 1 ชั้น)
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

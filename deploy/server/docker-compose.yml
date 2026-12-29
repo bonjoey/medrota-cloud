@@ -1,0 +1,77 @@
+# ทั้งระบบบนเซิร์ฟเวอร์เครื่องเดียว (เช่น Google Cloud VM) ฐานข้อมูลอยู่ที่ Supabase
+# ติดตั้งด้วย setup.sh ซึ่งสร้างไฟล์ .env ให้ เปิดออกอินเทอร์เน็ตเฉพาะ caddy (80/443)
+name: smart-nurse
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: '3' }
+
+services:
+  caddy:
+    <<: *common
+    image: caddy:2-alpine
+    ports: ['80:80', '443:443']
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?รัน setup.sh ก่อน}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, api]
+
+  web:
+    <<: *common
+    build:
+      context: ../../apps/web
+      args: { NEXT_PUBLIC_API_BASE_URL: 'http://api:4000' }
+
+  api:
+    <<: *common
+    build: { context: ../../apps/api }
+    environment:
+      NODE_ENV: production
+      PORT: '4000'
+      DATABASE_URL: ${DATABASE_URL:?รัน setup.sh ก่อน}
+      REDIS_URL: redis://redis:6379
+      AI_JOB_QUEUE_NAME: ai-jobs
+      AI_SERVICE_BASE_URL: http://ai:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?รัน setup.sh ก่อน}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?รัน setup.sh ก่อน}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?รัน setup.sh ก่อน}
+      WEB_APP_URL: https://${SITE_DOMAIN}
+    depends_on:
+      redis: { condition: service_healthy }
+      ai: { condition: service_started }
+
+  ai:
+    <<: *common
+    image: smart-nurse-ai
+    build: { context: ../../services/ai }
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?รัน setup.sh ก่อน}
+
+  ai-worker:
+    <<: *common
+    image: smart-nurse-ai
+    command: ['python', '-m', 'app.worker']
+    environment:
+      REDIS_URL: redis://redis:6379
+      AI_JOB_QUEUE_NAME: ai-jobs
+    depends_on:
+      ai: { condition: service_started }
+      redis: { condition: service_healthy }
+
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  caddy_data:
+  caddy_config:
