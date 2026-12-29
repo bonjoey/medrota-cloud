@@ -13,24 +13,24 @@ export class UpsertPolicyDto {
   @Max(744)
   monthlyStandardHours?: number | null;
 
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.01)
   @Max(100000)
   hourlyRateRn!: number;
 
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.01)
   @Max(100000)
   hourlyRatePn!: number;
 
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.01)
   @Max(100000)
   hourlyRateNa!: number;
 
   /** เจ้าหน้าที่ประจำแผนก ไม่ส่งมา = คงค่าเดิม (ไม่เคยตั้ง = ใช้อัตรา NA) */
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.01)
   @Max(100000)
   hourlyRateStaff?: number;

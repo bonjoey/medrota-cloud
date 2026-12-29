@@ -284,7 +284,7 @@ function RecordPanel({ id, selfId, onClose, onChanged }: { id: string; selfId: s
             <h2 className="text-lg font-semibold">{record?.user.fullName ?? 'กำลังโหลด...'}</h2>
             {record && (
               <p className="text-sm text-gray-600">
-                {record.user.employeeCode} · อัตรา {formatMoney(record.hourlyRate)} บาท/ชม. · OT {record.otHours} ชม. · {formatMoney(record.otAmount)} บาท
+                {record.user.employeeCode} · อัตรา {formatMoney(String(Number(record.hourlyRate) * 8))} บาท/เวร (8 ชม.) · OT {record.otHours} ชม. · {formatMoney(record.otAmount)} บาท
               </p>
             )}
           </div>
@@ -400,6 +400,10 @@ const EMPTY_POLICY = {
   midnightShiftNextDay: true,
 };
 
+/** วิธีติ๊กเวรกรอกเป็นบาทต่อเวร (8 ชม.) วิธีอื่นกรอกเป็นบาทต่อชั่วโมง ฐานข้อมูลเก็บต่อชั่วโมงเสมอ */
+const rateUnit = (method: OvertimePolicy['method']) => (method === 'TICKED_SHIFT' ? 8 : 1);
+const shown = (method: OvertimePolicy['method'], hourly: string) => String(Math.round(Number(hourly) * rateUnit(method) * 100) / 100);
+
 function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<typeof EMPTY_POLICY | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -415,10 +419,10 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
                 ...EMPTY_POLICY,
                 method: p.method,
                 monthlyStandardHours: p.monthlyStandardHours ?? '',
-                hourlyRateRn: p.hourlyRateRn,
-                hourlyRatePn: p.hourlyRatePn,
-                hourlyRateNa: p.hourlyRateNa,
-                hourlyRateStaff: p.hourlyRateStaff ?? p.hourlyRateNa,
+                hourlyRateRn: shown(p.method, p.hourlyRateRn),
+                hourlyRatePn: shown(p.method, p.hourlyRatePn),
+                hourlyRateNa: shown(p.method, p.hourlyRateNa),
+                hourlyRateStaff: shown(p.method, p.hourlyRateStaff ?? p.hourlyRateNa),
                 withholdingTaxPercent: p.withholdingTaxPercent,
                 graceMinutes: String(p.graceMinutes),
                 minOtMinutes: String(p.minOtMinutes),
@@ -440,10 +444,10 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
       await overtimeApi.savePolicy({
         method: form.method,
         ...(form.method === 'MONTHLY_THRESHOLD' ? { monthlyStandardHours: Number(form.monthlyStandardHours) } : {}),
-        hourlyRateRn: Number(form.hourlyRateRn),
-        hourlyRatePn: Number(form.hourlyRatePn),
-        hourlyRateNa: Number(form.hourlyRateNa),
-        hourlyRateStaff: Number(form.hourlyRateStaff),
+        hourlyRateRn: Math.round((Number(form.hourlyRateRn) / rateUnit(form.method)) * 1000) / 1000,
+        hourlyRatePn: Math.round((Number(form.hourlyRatePn) / rateUnit(form.method)) * 1000) / 1000,
+        hourlyRateNa: Math.round((Number(form.hourlyRateNa) / rateUnit(form.method)) * 1000) / 1000,
+        hourlyRateStaff: Math.round((Number(form.hourlyRateStaff) / rateUnit(form.method)) * 1000) / 1000,
         withholdingTaxPercent: Number(form.withholdingTaxPercent),
         graceMinutes: Number(form.graceMinutes),
         minOtMinutes: Number(form.minOtMinutes),
@@ -455,6 +459,19 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
       setError(messageOf(err, 'บันทึกไม่สำเร็จ'));
       setSaving(false);
     }
+  }
+
+  /** เปลี่ยนวิธีแล้วหน่วยเปลี่ยน แปลงตัวเลขที่กรอกไว้ให้เป็นเงินเท่าเดิม */
+  function changeMethod(method: OvertimePolicy['method']) {
+    const convert = (v: string) => (v === '' ? '' : String(Math.round((Number(v) / rateUnit(form!.method)) * rateUnit(method) * 1000) / 1000));
+    setForm({
+      ...form!,
+      method,
+      hourlyRateRn: convert(form!.hourlyRateRn),
+      hourlyRatePn: convert(form!.hourlyRatePn),
+      hourlyRateNa: convert(form!.hourlyRateNa),
+      hourlyRateStaff: convert(form!.hourlyRateStaff),
+    });
   }
 
   const numberField = (key: keyof typeof EMPTY_POLICY, label: string, step = '1', min = '0') => (
@@ -478,7 +495,7 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
       {form && (
         <form onSubmit={save} className="space-y-4">
           <Field label="วิธีนับ OT">
-            <select className={inputClass} value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as OvertimePolicy['method'] })}>
+            <select className={inputClass} value={form.method} onChange={(e) => changeMethod(e.target.value as OvertimePolicy['method'])}>
               <option value="TICKED_SHIFT">เฉพาะเวรที่ติ๊ก OT ในตารางเวร (จ่ายเต็มเวร)</option>
               <option value="AFTER_SHIFT">เวลาที่ทำเกินเวลาเลิกเวร</option>
               <option value="MONTHLY_THRESHOLD">ชั่วโมงทั้งเดือนส่วนที่เกินมาตรฐาน</option>
@@ -486,14 +503,14 @@ function PolicyModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
           </Field>
           {form.method === 'MONTHLY_THRESHOLD' && numberField('monthlyStandardHours', 'ชั่วโมงมาตรฐานต่อเดือน', '0.5', '1')}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {numberField('hourlyRateRn', 'RN (บาท/ชม.)', '0.01', '0.01')}
-            {numberField('hourlyRatePn', 'PN (บาท/ชม.)', '0.01', '0.01')}
-            {numberField('hourlyRateNa', 'NA (บาท/ชม.)', '0.01', '0.01')}
-            {numberField('hourlyRateStaff', 'จนท. (บาท/ชม.)', '0.01', '0.01')}
+            {numberField('hourlyRateRn', `RN (บาท/${rateUnit(form.method) === 8 ? 'เวร' : 'ชม.'})`, 'any', '0.01')}
+            {numberField('hourlyRatePn', `PN (บาท/${rateUnit(form.method) === 8 ? 'เวร' : 'ชม.'})`, 'any', '0.01')}
+            {numberField('hourlyRateNa', `NA (บาท/${rateUnit(form.method) === 8 ? 'เวร' : 'ชม.'})`, 'any', '0.01')}
+            {numberField('hourlyRateStaff', `จนท. (บาท/${rateUnit(form.method) === 8 ? 'เวร' : 'ชม.'})`, 'any', '0.01')}
           </div>
           <p className="text-sm text-gray-500">
             {form.method === 'TICKED_SHIFT'
-              ? 'ค่า OT = จำนวนเวรที่ติ๊ก × 8 ชม. × อัตรานี้ เท่ากันทุกประเภทเวร (เช่น 850 บาทต่อเวร ให้ใส่ 106.25) อยู่ต่อหลังเลิกเวรไม่นับ'
+              ? 'ค่า OT = จำนวนเวรที่ติ๊ก × อัตรานี้ เท่ากันทุกประเภทเวร (1 เวร = 8 ชม.) อยู่ต่อหลังเลิกเวรไม่นับ'
               : 'ค่า OT = ชั่วโมง × อัตรานี้ × ตัวคูณของประเภทเวร'}
           </p>
           {numberField('withholdingTaxPercent', 'ภาษีหัก ณ ที่จ่าย (%)', '0.01')}

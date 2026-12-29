@@ -1556,6 +1556,28 @@ def _(t):
     return f'ลงเวรเช้าวันที่ {day} ให้เจ้าหน้าที่แล้ว ยังเตือนว่าพยาบาลไม่พอ: {still[0]}'
 
 
+@test(70, A)
+def _(t):
+    """อัตรา OT กรอกเป็นบาทต่อเวร และรายงานใช้อัตรานั้น"""
+    g = t.open('/overtime')
+    btn(g, 'หลักเกณฑ์และอัตรา').click()
+    m = modal(g)
+    want = {'RN': '850', 'PN': '390', 'NA': '330', 'จนท.': '400'}
+    got = {k: field(m, f'{k} (บาท/เวร)').input_value() for k in want}
+    t.shot()
+    assert got == want, got
+    field(m, 'NA (บาท/เวร)').fill('333')
+    btn(m, 'บันทึก').click()
+    m.wait_for(state='detached')
+    btn(g, 'หลักเกณฑ์และอัตรา').click()
+    odd = field(modal(g), 'NA (บาท/เวร)').input_value()
+    assert odd == '333', odd
+    field(modal(g), 'NA (บาท/เวร)').fill('330')
+    btn(modal(g), 'บันทึก').click()
+    modal(g).wait_for(state='detached')
+    return f'อัตราต่อเวร {got} และกรอกเลขคี่ เช่น 333 ได้ไม่ปัดเพี้ยน'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])

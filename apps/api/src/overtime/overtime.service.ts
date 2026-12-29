@@ -17,6 +17,8 @@ interface Period {
 const OPEN_STATUSES: OvertimeStatus[] = ['PENDING_REVIEW', 'DISPUTED'];
 const hours = (minutes: number) => Math.round((minutes / 60) * 100) / 100;
 const baht = (satang: number) => satang / 100;
+/** อัตราต่อชั่วโมงมีเศษสตางค์ได้ ห้ามปัดก่อนคูณจำนวนชั่วโมง */
+const hourlySatang = (rate: Prisma.Decimal) => Math.round(Number(rate) * 1000) / 10;
 const satang = (value: Prisma.Decimal | number) => Math.round(Number(value) * 100);
 const label = (p: Period) => `${String(p.month).padStart(2, '0')}/${p.year}`;
 
@@ -125,7 +127,7 @@ export class OvertimeService {
         const notifyUserIds: string[] = [];
         for (const user of users) {
           const rate = rates[user.positionLevel];
-          const rateSatang = satang(rate);
+          const rateSatang = hourlySatang(rate);
           const lines = calculateMonth({
             ...p,
             timeZone: hospital.timezone,
@@ -346,7 +348,7 @@ export class OvertimeService {
         where: { id: lineId },
         data: {
           otMinutes: dto.otMinutes,
-          otAmount: baht(otAmountSatang(dto.otMinutes, satang(record.hourlyRate), Number(before.multiplier))),
+          otAmount: baht(otAmountSatang(dto.otMinutes, hourlySatang(record.hourlyRate), Number(before.multiplier))),
           resolvedById: actor.userId,
           resolvedAt: new Date(),
           resolutionReason: dto.reason,
