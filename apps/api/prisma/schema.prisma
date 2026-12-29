@@ -533,11 +533,11 @@ model OvertimePolicy {
   method                   OvertimeMethod @default(TICKED_SHIFT)
   monthlyStandardHours     Decimal?       @db.Decimal(6, 2)
   /// อัตรา OT ฐาน (บาท/ชั่วโมง) — คูณด้วย ShiftType.compensationRate อีกชั้น
-  hourlyRateRn             Decimal        @db.Decimal(10, 2)
-  hourlyRatePn             Decimal        @db.Decimal(10, 2)
-  hourlyRateNa             Decimal        @db.Decimal(10, 2)
+  hourlyRateRn             Decimal        @db.Decimal(10, 3)
+  hourlyRatePn             Decimal        @db.Decimal(10, 3)
+  hourlyRateNa             Decimal        @db.Decimal(10, 3)
   /// ไม่ตั้ง = ใช้อัตรา NA
-  hourlyRateStaff          Decimal?       @db.Decimal(10, 2)
+  hourlyRateStaff          Decimal?       @db.Decimal(10, 3)
   graceMinutes             Int            @default(15)
   minOtMinutes             Int            @default(30)
   roundingMinutes          Int            @default(30)
@@ -602,7 +602,7 @@ model OvertimeRecord {
   wardId          String?        // snapshot Ward หลักตอนคำนวณ
   ward            Ward?          @relation(fields: [wardId], references: [id])
   positionLevel   PositionLevel  // snapshot ระดับตำแหน่งตอนคำนวณ
-  hourlyRate      Decimal        @db.Decimal(10, 2)
+  hourlyRate      Decimal        @db.Decimal(10, 3)
   plannedHours    Decimal        @db.Decimal(6, 2)
   actualHours     Decimal        @db.Decimal(6, 2)
   varianceHours   Decimal        @db.Decimal(6, 2)

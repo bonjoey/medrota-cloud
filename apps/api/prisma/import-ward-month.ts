@@ -20,7 +20,7 @@ interface WardMonth {
   year: number;
   month: number;
   /** บาทต่อเวร 8 ชม. */
-  overtimePerShift: number;
+  overtimePerShift: Record<PositionLevel, number>;
   signers: Array<{ name: string; title: string; position: string }>;
   holidays: Array<{ date: string; name: string }>;
   staff: Array<{ code: string; name: string; level: PositionLevel; role: Role; days: string[] }>;
@@ -54,8 +54,8 @@ async function load(tx: Prisma.TransactionClient, data: WardMonth, password: str
     // ใบเบิกจ่ายเท่ากันทุกเวร จึงใช้ตัวคูณ 1
     shiftIds.set(letter, (await tx.shiftType.create({ data: { ...s, hospitalId, compensationRate: 1 } })).id);
   }
-  const hourly = data.overtimePerShift / 8;
-  await tx.overtimePolicy.create({ data: { hospitalId, hourlyRateRn: hourly, hourlyRatePn: hourly, hourlyRateNa: hourly, hourlyRateStaff: hourly } });
+  const hourly = (level: PositionLevel) => data.overtimePerShift[level] / 8;
+  await tx.overtimePolicy.create({ data: { hospitalId, hourlyRateRn: hourly('RN'), hourlyRatePn: hourly('PN'), hourlyRateNa: hourly('NA'), hourlyRateStaff: hourly('STAFF') } });
   await tx.schedulingRule.create({ data: { hospitalId, ruleType: 'HARD', ruleKey: 'APPROVED_LEAVE_BLOCK', parameters: {} } });
   await tx.publicHoliday.createMany({ data: data.holidays.map((h) => ({ hospitalId, date: dateFromKey(h.date), name: h.name })) });
 

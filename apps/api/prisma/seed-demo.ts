@@ -81,7 +81,7 @@ async function main() {
     await prisma.overtimePolicy.upsert({
       where: { hospitalId },
       update: {},
-      create: { hospitalId, hourlyRateRn: 100, hourlyRatePn: 80, hourlyRateNa: 60 },
+      create: { hospitalId, hourlyRateRn: 850 / 8, hourlyRatePn: 390 / 8, hourlyRateNa: 330 / 8, hourlyRateStaff: 400 / 8 },
     });
 
     const passwordHash = hashPassword(process.env.SEED_TEST_NURSE_PASSWORD ?? 'Nurse1234');
