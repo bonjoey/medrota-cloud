@@ -42,6 +42,7 @@ Actions > **Deploy database** > Run workflow (ปุ่มจะขึ้นเ�
 - `demo` รอบทดลอง: ผู้ดูแลและข้อมูลจำลอง
 - `admin` ระบบจริง: ผู้ดูแลคนแรกเท่านั้น
 - `none` ครั้งถัดไป: อัปเดตโครงสร้างอย่างเดียว
+- `reset-passwords` ลืมรหัสของชุดจำลอง: แก้ secrets `SEED_SUPERADMIN_PASSWORD` และ `SEED_TEST_NURSE_PASSWORD` ก่อน แล้วรันตัวเลือกนี้ ใช้กับข้อมูลจริงไม่ได้
 
 ทุกครั้งที่มี migration ใหม่ ให้รันขั้นนี้ก่อน deploy
 

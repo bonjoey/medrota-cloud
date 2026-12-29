@@ -6,5 +6,5 @@
     "declaration": false,
     "incremental": false
   },
-  "include": ["prisma/seed.ts", "prisma/seed-test-data.ts"]
+  "include": ["prisma/seed.ts", "prisma/seed-test-data.ts", "prisma/reset-demo-passwords.ts"]
 }

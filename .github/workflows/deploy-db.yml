@@ -13,6 +13,7 @@ on:
           - none
           - admin
           - demo
+          - reset-passwords
 
 permissions:
   contents: read
@@ -42,7 +43,7 @@ jobs:
       - name: ปิดไม่ให้ Data API ของ Supabase อ่านตารางได้
         run: npx prisma db execute --file prisma/post-deploy.sql --schema prisma/schema.prisma
       - name: สร้างโรงพยาบาลและผู้ดูแลระบบคนแรก
-        if: inputs.seed != 'none'
+        if: inputs.seed == 'admin' || inputs.seed == 'demo'
         run: |
           test -n "$SEED_SUPERADMIN_PASSWORD" || { echo "ยังไม่ได้ตั้ง secret SEED_SUPERADMIN_PASSWORD"; exit 1; }
           npm run build:seed
@@ -60,4 +61,14 @@ jobs:
           node dist-demo/prisma/seed-demo.js
           node dist-demo/prisma/seed-uat.js
         env:
+          SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}
+      - name: ตั้งรหัสผ่านใหม่ให้ข้อมูลจำลอง
+        if: inputs.seed == 'reset-passwords'
+        run: |
+          npm run build:seed
+          node dist-seed/reset-demo-passwords.js
+        env:
+          SEED_HOSPITAL_NAME: ${{ vars.SEED_HOSPITAL_NAME || 'โรงพยาบาลตัวอย่าง (Demo Hospital)' }}
+          SEED_SUPERADMIN_EMPLOYEE_CODE: ${{ vars.SEED_SUPERADMIN_EMPLOYEE_CODE || 'SA0001' }}
+          SEED_SUPERADMIN_PASSWORD: ${{ secrets.SEED_SUPERADMIN_PASSWORD }}
           SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}
