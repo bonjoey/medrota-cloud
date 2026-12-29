@@ -1578,6 +1578,30 @@ def _(t):
     return f'อัตราต่อเวร {got} และกรอกเลขคี่ เช่น 333 ได้ไม่ปัดเพี้ยน'
 
 
+@test(71, N)
+def _(t):
+    """พยาบาลเปิดหน้าจัดตารางเวรไม่ได้ ถูกพาไปตารางของหน่วยงานแทน"""
+    g = t.open('/dashboard')
+    g.get_by_role('button', name='จัดตารางเวร').click()
+    g.get_by_role('link', name='ตารางเวรหน่วยงาน').wait_for()
+    links = [a.get_attribute('href') for a in g.locator('nav a').all()]
+    assert '/schedules' not in links, links
+    seen = []
+    g.on('response', lambda r: seen.append((r.status, r.url)) if '/api/' in r.url else None)
+    for path in ('/schedules', '/schedules/00000000-0000-0000-0000-000000000000'):
+        g = t.open(path)
+        g.wait_for_url('**/department-schedule')
+    t.shot()
+    denied = [u for c, u in seen if c == 403]
+    assert not denied, denied
+    status = g.evaluate("""async () => {
+        const token = localStorage.getItem('accessToken');
+        return (await fetch('/api/v1/schedules', { headers: { Authorization: `Bearer ${token}` } })).status;
+    }""")
+    assert status == 403, status
+    return 'ไม่มีเมนูจัดเวร ลิงก์เดิมพาไปตารางหน่วยงาน และ API ไม่ให้พยาบาลอ่านฉบับร่าง'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])

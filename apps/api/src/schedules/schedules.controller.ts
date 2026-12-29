@@ -10,6 +10,8 @@ import { AiJobService } from '../ai-job/ai-job.service';
 import { CreateIncrementalResolveDto } from '../ai-job/dto/create-incremental-resolve.dto';
 
 /** FR-A08: สร้างตารางเวรประจำเดือนด้วยมือ | FR-A09: แก้ไขพร้อม Change Log */
+// พยาบาลดูตารางที่ประกาศแล้วของหอตัวเองผ่าน NursePortal เท่านั้น ที่นี่มีฉบับร่างและทุกหอ
+@Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
 @Controller('schedules')
 export class SchedulesController {
   constructor(

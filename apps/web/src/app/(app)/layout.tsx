@@ -19,7 +19,7 @@ import { BellIcon } from '@heroicons/react/24/solid';
 import { useAuth } from '@/lib/auth-context';
 import { HospitalProvider, useHospital } from '@/lib/hospital-context';
 import {
-  canManageHospitalSettings,
+  canEditSchedule, canManageHospitalSettings,
   canManageOrgStructure,
   canManagePayroll,
   canReviewOvertime,
@@ -51,7 +51,7 @@ const NAV_GROUPS: NavGroup[] = [
     short: 'ตารางเวร',
     icon: CalendarDaysIcon,
     items: [
-      { href: '/schedules', label: 'ตารางเวร', show: everyone },
+      { href: '/schedules', label: 'ตารางเวร', show: canEditSchedule },
       { href: '/department-schedule', label: 'ตารางเวรหน่วยงาน', show: everyone },
       { href: '/my-schedule', label: 'เวรของฉัน', show: everyone },
       { href: '/my-calendar', label: 'ปฏิทินของฉัน', show: everyone },
