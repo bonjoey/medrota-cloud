@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.forecasting.demand import NotEnoughHistory, forecast
 from app.schemas import ForecastRequest, ForecastResponse
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
@@ -11,6 +10,9 @@ router = APIRouter(prefix="/forecast", tags=["forecast"])
 
 @router.post("")
 def create_forecast(request: ForecastRequest) -> ForecastResponse:
+    # โหลดตอนใช้จริง เพราะ LightGBM ทำให้บริการเปิดช้า ซึ่งการตรวจกฎเวรไม่ต้องใช้
+    from app.forecasting.demand import NotEnoughHistory, forecast
+
     try:
         return forecast(request)
     except NotEnoughHistory as exc:

@@ -119,19 +119,9 @@ export class AiServiceClient {
 
   constructor(private readonly http: HttpService) {}
 
-  async checkConflicts(payload: ConflictCheckRequestPayload): Promise<ConflictCheckResult> {
-    try {
-      const response = await firstValueFrom(
-        this.http.post<ConflictCheckResult>('/api/v1/ai/schedules/check-conflicts', payload),
-      );
-      return response.data;
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      this.logger.error(`เรียก AI Service (check-conflicts) ไม่สำเร็จ: ${axiosError.message}`);
-      throw new ServiceUnavailableException(
-        'ระบบตรวจสอบกฎระเบียบ (AI Service) ไม่พร้อมใช้งานในขณะนี้ กรุณาลองใหม่อีกครั้ง',
-      );
-    }
+  /** รอได้ถึง 1 นาที เพราะบน Cloud บริการนี้หลับเมื่อไม่มีคนใช้ ครั้งแรกต้องรอเปิดเครื่อง */
+  checkConflicts(payload: ConflictCheckRequestPayload) {
+    return this.post<ConflictCheckResult>('/api/v1/ai/schedules/check-conflicts', payload, 'ตรวจสอบกฎระเบียบ', 60_000);
   }
 
   /** ฝึกและวัดผลย้อนหลังในคำขอเดียว ใช้เวลาหลายวินาทีต่อ Ward */
@@ -143,15 +133,19 @@ export class AiServiceClient {
     return this.post<FatigueScorePayload[]>('/api/v1/ai/fatigue-score/batch', payload, 'คำนวณความเหนื่อยล้า', 60_000);
   }
 
-  private async post<T>(path: string, payload: unknown, label: string, timeout: number): Promise<T> {
+  private async post<T>(path: string, payload: unknown, label: string, timeout: number, retry = true): Promise<T> {
     try {
       return (await firstValueFrom(this.http.post<T>(path, payload, { timeout }))).data;
     } catch (error) {
-      const { response, message } = error as AxiosError<{ detail?: unknown }>;
+      const { response, message, code } = error as AxiosError<{ detail?: unknown }>;
       if (response?.status === 422 && typeof response.data?.detail === 'string') {
         throw new BadRequestException(response.data.detail);
       }
-      this.logger.error(`เรียก AI Service (${label}) ไม่สำเร็จ: ${message}`);
+      const platformError = response?.headers?.['x-vercel-error'];
+      this.logger.error(`เรียก AI Service (${label}) ไม่สำเร็จ: ${message}${platformError ? ` (${platformError})` : ''}`);
+      // ต่อไม่ติดระหว่างเครื่องกำลังเปิด ลองใหม่ได้ เพราะทุก endpoint แค่คำนวณ ไม่บันทึกอะไร
+      const waking = response ? [502, 504].includes(response.status) : code !== 'ECONNABORTED';
+      if (retry && waking) return this.post<T>(path, payload, label, timeout, false);
       throw new ServiceUnavailableException(`ระบบ${label} (AI Service) ไม่พร้อมใช้งานในขณะนี้ กรุณาลองใหม่อีกครั้ง`);
     }
   }
