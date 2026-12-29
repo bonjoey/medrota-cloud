@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["sin1"],
+  "regions": ["hnd1"],
   "services": {
     "web": {
       "root": "apps/web/",
@@ -29,7 +29,7 @@
       "root": "services/ai/",
       "entrypoint": "Dockerfile",
       "command": ["python", "-m", "app.worker"],
-      "instances": { "sin1": 1 },
+      "instances": { "hnd1": 1 },
       "resources": { "requests": { "memory": "1Gi" } },
       "terminationGracePeriodSeconds": 120
     }
