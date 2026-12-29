@@ -43,6 +43,7 @@ Actions > **Deploy database** > Run workflow (ปุ่มจะขึ้นเ�
 - `admin` ระบบจริง: ผู้ดูแลคนแรกเท่านั้น
 - `none` ครั้งถัดไป: อัปเดตโครงสร้างอย่างเดียว
 - `reset-passwords` ลืมรหัสของชุดจำลอง: แก้ secrets `SEED_SUPERADMIN_PASSWORD` และ `SEED_TEST_NURSE_PASSWORD` ก่อน แล้วรันตัวเลือกนี้ ใช้กับข้อมูลจริงไม่ได้
+- `ward-file` ล้างทุกอย่างแล้วใส่ตารางของหอผู้ป่วยจาก secret `WARD_DATA` รับเฉพาะไฟล์ที่ตัดชื่อแล้ว (`"anonymized": true`) บัญชีผู้ดูแลจะเป็น `ADMIN` รหัสตาม `SEED_TEST_NURSE_PASSWORD`
 
 ทุกครั้งที่มี migration ใหม่ ให้รันขั้นนี้ก่อน deploy
 

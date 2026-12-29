@@ -14,6 +14,7 @@ on:
           - admin
           - demo
           - reset-passwords
+          - ward-file
 
 permissions:
   contents: read
@@ -71,4 +72,16 @@ jobs:
           SEED_HOSPITAL_NAME: ${{ vars.SEED_HOSPITAL_NAME || 'โรงพยาบาลตัวอย่าง (Demo Hospital)' }}
           SEED_SUPERADMIN_EMPLOYEE_CODE: ${{ vars.SEED_SUPERADMIN_EMPLOYEE_CODE || 'SA0001' }}
           SEED_SUPERADMIN_PASSWORD: ${{ secrets.SEED_SUPERADMIN_PASSWORD }}
+          SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}
+      - name: ล้างข้อมูลเดิมแล้วใส่ตารางของหอผู้ป่วยที่ตัดชื่อแล้ว
+        if: inputs.seed == 'ward-file'
+        run: |
+          test -n "$WARD_DATA" || { echo "ยังไม่ได้ตั้ง secret WARD_DATA"; exit 1; }
+          test "${#SEED_TEST_NURSE_PASSWORD}" -ge 12 || { echo "SEED_TEST_NURSE_PASSWORD ต้องยาวอย่างน้อย 12 ตัว"; exit 1; }
+          npm run build:seed
+          printf '%s' "$WARD_DATA" > "$RUNNER_TEMP/ward.json"
+          DB_HOST=$(node -p "new URL(process.env.DATABASE_URL).hostname")
+          node dist-demo/prisma/import-ward-month.js "$RUNNER_TEMP/ward.json" --wipe --require-anonymized "--host=$DB_HOST"
+        env:
+          WARD_DATA: ${{ secrets.WARD_DATA }}
           SEED_TEST_NURSE_PASSWORD: ${{ secrets.SEED_TEST_NURSE_PASSWORD }}

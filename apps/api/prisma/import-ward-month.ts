@@ -14,6 +14,8 @@ import { shiftWindow } from '../src/overtime/overtime.calculator';
 import { dateFromKey, shiftDateKey } from '../src/common/utils/zoned-time.util';
 
 interface WardMonth {
+  /** true = แทนชื่อคน รหัส และชื่อโรงพยาบาลแล้ว จำเป็นเมื่อนำขึ้น Cloud ผ่าน GitHub Actions */
+  anonymized?: boolean;
   hospital: string;
   department: string;
   ward: string;
@@ -70,6 +72,9 @@ async function load(tx: Prisma.TransactionClient, data: WardMonth, password: str
   const dayCount = new Date(Date.UTC(data.year, data.month, 0)).getUTCDate();
   const firstDay = `${data.year}-${String(data.month).padStart(2, '0')}-01`;
   const total = { shifts: 0, overtime: 0, leave: 0 };
+  // ใส่ทีเดียวตอนท้าย เพราะฐานข้อมูลบน Cloud อยู่ไกล ใส่ทีละแถวจะช้าจนหมดเวลา
+  const assignments: Prisma.ScheduleAssignmentCreateManyInput[] = [];
+  const attendance: Prisma.TimeAttendanceRecordCreateManyInput[] = [];
   // หน้าตารางเรียงคนที่สร้างล่าสุดก่อน จึงใส่จากท้ายใบขึ้นไป ให้ลำดับบนจอตรงกับใบจริง
   for (const person of [...data.staff].reverse()) {
     if (person.days.length !== dayCount) throw new Error(`${person.code} มี ${person.days.length} วัน ต้องมี ${dayCount} วัน`);
@@ -100,24 +105,22 @@ async function load(tx: Prisma.TransactionClient, data: WardMonth, password: str
         if (!normal && !overtime) continue;
         total.shifts += 1;
         total.overtime += overtime ? 1 : 0;
-        await tx.scheduleAssignment.create({
-          data: {
-            scheduleId: schedule.id,
-            userId: user.id,
-            shiftTypeId: shiftIds.get(letter)!,
-            date: dateFromKey(key),
-            isManualOverride: true,
-            isOvertime: overtime && !normal,
-            overtimeClaimed: overtime && normal,
-          },
+        assignments.push({
+          scheduleId: schedule.id,
+          userId: user.id,
+          shiftTypeId: shiftIds.get(letter)!,
+          date: dateFromKey(key),
+          isManualOverride: true,
+          isOvertime: overtime && !normal,
+          overtimeClaimed: overtime && normal,
         });
         const { start, end } = shiftWindow({ id: '', wardId: null, date: key, shiftCode: s.code, shiftName: s.name, multiplier: 1, ...s }, TZ, true);
-        await tx.timeAttendanceRecord.create({
-          data: { userId: user.id, workDate: dateFromKey(s.crossesMidnight ? shiftDateKey(key, 1) : key), clockIn: start, clockOut: end, sourceSystem: 'ตามตารางเวร' },
-        });
+        attendance.push({ userId: user.id, workDate: dateFromKey(s.crossesMidnight ? shiftDateKey(key, 1) : key), clockIn: start, clockOut: end, sourceSystem: 'ตามตารางเวร' });
       }
     }
   }
+  await tx.scheduleAssignment.createMany({ data: assignments });
+  await tx.timeAttendanceRecord.createMany({ data: attendance });
   return total;
 }
 
@@ -131,6 +134,9 @@ async function main() {
     throw new Error(`ฐานข้อมูลอยู่ที่ ${host} ไม่ใช่เครื่องนี้ ถ้าตั้งใจล้างจริงให้เพิ่ม --host=${host}`);
   }
   const data = JSON.parse(readFileSync(file, 'utf8')) as WardMonth;
+  if (flags.includes('--require-anonymized') && data.anonymized !== true) {
+    throw new Error('ไฟล์นี้มีชื่อบุคคลจริง ใช้กับ Cloud ไม่ได้ ให้ใช้ไฟล์ที่ตัดชื่อแล้ว (anonymized: true)');
+  }
   const prisma = new PrismaClient();
   try {
     const total = await prisma.$transaction(
