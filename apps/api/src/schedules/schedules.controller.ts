@@ -94,6 +94,13 @@ export class SchedulesController {
     return this.schedulesService.claimOvertime(id, assignmentId, dto.claimed, actor);
   }
 
+  /** ล้างเวรทั้งเดือน ใช้ได้เฉพาะตารางฉบับร่างหรือรอตรวจทาน */
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
+  @Delete(':id/assignments')
+  clearAssignments(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
+    return this.schedulesService.clearAssignments(id, actor);
+  }
+
   @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
   @Delete(':id/assignments/:assignmentId')
   removeAssignment(

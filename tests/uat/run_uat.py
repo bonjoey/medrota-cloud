@@ -1,4 +1,4 @@
-"""ชุดทดสอบ UAT อัตโนมัติ กดผ่านหน้าจอจริงตามรายการทดสอบ 61 ข้อ (ดู docs/uat-data.md)
+"""ชุดทดสอบ UAT อัตโนมัติ กดผ่านหน้าจอจริงตามรายการทดสอบ (ดู docs/uat-data.md)
 
 ต้องเริ่มจากฐานข้อมูลใหม่ที่รัน seed-uat แล้ว เพราะการทดสอบอนุมัติและแก้ไขข้อมูลจริงในระบบ
 ห้ามรันกับระบบที่มีข้อมูลจริง
@@ -1600,6 +1600,82 @@ def _(t):
     }""")
     assert status == 403, status
     return 'ไม่มีเมนูจัดเวร ลิงก์เดิมพาไปตารางหน่วยงาน และ API ไม่ให้พยาบาลอ่านฉบับร่าง'
+
+
+@test(72, A)
+def _(t):
+    """ล้างตารางทั้งเดือน: ถามยืนยันก่อน เดือนอื่นและวันลาไม่หาย ตารางที่อนุมัติหรือประกาศแล้วล้างไม่ได้"""
+    g = t.open('/schedules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    all_rows = rows.all_inner_texts()
+    locked = next(r for r in all_rows if 'ประกาศใช้แล้ว' in r)
+    target = next(r for r in all_rows if 'ร่าง' in r or 'รอตรวจทาน' in r)
+    api = """async ([method, path]) => {
+        const token = localStorage.getItem('accessToken');
+        const r = await fetch('/api/v1' + path, { method, headers: { Authorization: `Bearer ${token}` } });
+        return [r.status, await r.json()];
+    }"""
+
+    def open_row(text):
+        g = t.open('/schedules')
+        g.locator('tbody tr').nth(all_rows.index(text)).get_by_role('link').click()
+        g.wait_for_url('**/schedules/*')
+        btn(g, 'ตรวจกฎการจัดเวร').wait_for()
+        g.locator('tbody td button').first.wait_for()
+        return g.url.rsplit('/', 1)[1]
+
+    locked_id = open_row(locked)
+    assert btn(g, 'ล้างข้อมูล').count() == 0
+    before_locked = len(g.evaluate(api, ['GET', f'/schedules/{locked_id}'])[1]['assignments'])
+    code, body = g.evaluate(api, ['DELETE', f'/schedules/{locked_id}/assignments'])
+    assert code == 409 and 'ประกาศใช้แล้ว' in body['message'], (code, body)
+
+    sid = open_row(target)
+    count = len(g.evaluate(api, ['GET', f'/schedules/{sid}'])[1]['assignments'])
+    assert count > 0
+    leaves = len(g.evaluate(api, ['GET', '/leaves?status=APPROVED'])[1])
+    btn(g, 'ล้างข้อมูล').click()
+    m = modal(g)
+    expect(m).to_contain_text(f'{count} เวร')
+    t.shot()
+    btn(m, 'ยกเลิก').click()
+    assert len(g.evaluate(api, ['GET', f'/schedules/{sid}'])[1]['assignments']) == count
+    btn(g, 'ล้างข้อมูล').click()
+    btn(modal(g), f'ล้าง {count} เวร').click()
+    modal(g).wait_for(state='detached')
+    expect(btn(g, 'ล้างข้อมูล')).to_be_disabled()
+    btn(g, 'ดูประวัติการแก้ไข').click()
+    g.get_by_text(f'ล้างตารางเวรทั้งเดือน {count} เวร').wait_for()
+    t.shot()
+    assert g.evaluate(api, ['GET', f'/schedules/{sid}'])[1]['assignments'] == []
+    assert len(g.evaluate(api, ['GET', f'/schedules/{locked_id}'])[1]['assignments']) == before_locked
+    assert len(g.evaluate(api, ['GET', '/leaves?status=APPROVED'])[1]) == leaves
+    return f'ล้าง {count} เวรหลังยืนยัน ตารางที่ประกาศแล้วล้างไม่ได้ ({before_locked} เวรอยู่ครบ) วันลาอยู่ครบ {leaves} ใบ'
+
+
+@test(73, A)
+def _(t):
+    """กฎจำนวนขั้นต่ำต้องเลือกเวรก่อนบันทึก ทั้งบนหน้าจอและ API"""
+    g = t.open('/scheduling-rules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    g.wait_for_timeout(500)
+    before = rows.count()
+    btn(g, '+ เพิ่มกฎ').click()
+    btn(modal(g), 'บันทึก').click()
+    g.wait_for_timeout(500)
+    assert modal(g).is_visible() and rows.count() == before
+    t.shot()
+    code, body = g.evaluate("""async () => {
+        const token = localStorage.getItem('accessToken');
+        const r = await fetch('/api/v1/scheduling-rules', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ruleType: 'HARD', ruleKey: 'MIN_STAFF_PER_SHIFT', parameters: { shiftCode: '', min: 5 } }) });
+        return [r.status, await r.json()];
+    }""")
+    assert code == 400 and 'เลือกประเภทเวร' in body['message'], (code, body)
+    btn(modal(g), 'ยกเลิก').click()
+    return 'ไม่เลือกเวรแล้วบันทึกไม่ได้ และ API ตอบให้เลือกประเภทเวร'
 
 
 def main():

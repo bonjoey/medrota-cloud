@@ -57,6 +57,8 @@ export async function presentChangeLogs(prisma: PrismaService, hospitalId: strin
       }
       case 'STATUS_CHANGE':
         return [`เปลี่ยนสถานะ: ${STATUS_LABELS[String(before?.status)] ?? '-'} → ${STATUS_LABELS[String(after?.status)] ?? '-'}`];
+      case 'CLEAR':
+        return [`ล้างตารางเวรทั้งเดือน ${(before?.assignments as unknown[] | undefined)?.length ?? 0} เวร`];
       case 'AI_RESOLVE':
         return [`ใช้ตารางที่ AI จัด ${after?.assignmentCount ?? 0} เวร แทนตารางเดิมทั้งเดือน`];
       case 'INCREMENTAL_RESOLVE': {

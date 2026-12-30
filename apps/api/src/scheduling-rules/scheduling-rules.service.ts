@@ -30,12 +30,12 @@ export class SchedulingRulesService {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  private validateBusinessRules(dto: {
+  private async validateBusinessRules(dto: {
     ruleType: string;
     ruleKey: string;
     parameters: Record<string, unknown>;
     weight?: number;
-  }) {
+  }, hospitalId: string) {
     if (dto.ruleType === 'SOFT' && (dto.weight === undefined || dto.weight === null)) {
       throw new BadRequestException('กฎประเภท Soft Constraint ต้องระบุค่า weight เสมอ');
     }
@@ -51,6 +51,10 @@ export class SchedulingRulesService {
             'MIN_STAFF_PER_SHIFT ต้องมี parameters = { shiftCode: string, min: number }',
           );
         }
+        // ชื่อเวรว่างทำให้ตรวจกฎฟ้องทุกวันโดยไม่บอกว่าเวรไหน และ AI จัดเวรไม่ใช้กฎนี้
+        if (!(await this.prisma.shiftType.findFirst({ where: { hospitalId, code: dto.parameters.shiftCode } }))) {
+          throw new BadRequestException('กรุณาเลือกประเภทเวรของกฎจำนวนเจ้าหน้าที่ขั้นต่ำ');
+        }
         break;
       case 'MAX_CONSECUTIVE_NIGHT_SHIFTS':
         if (typeof dto.parameters.maxConsecutiveDays !== 'number') {
@@ -65,7 +69,7 @@ export class SchedulingRulesService {
   }
 
   async create(dto: CreateSchedulingRuleDto, actor: ActorContext) {
-    this.validateBusinessRules(dto);
+    await this.validateBusinessRules(dto, actor.hospitalId);
 
     if (dto.wardId) {
       const ward = await this.prisma.ward.findFirst({
@@ -129,7 +133,7 @@ export class SchedulingRulesService {
       >,
       weight: dto.weight ?? before.weight ?? undefined,
     };
-    this.validateBusinessRules(merged);
+    await this.validateBusinessRules(merged, actor.hospitalId);
 
     const rule = await this.prisma.schedulingRule.update({
       where: { id },

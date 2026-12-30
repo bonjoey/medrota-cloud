@@ -25,10 +25,10 @@ import {
   type UserRecord,
 } from '@/lib/api-client';
 import { sortShiftTypes } from '@/lib/shift-style';
-import { Alert, Badge, Button, Card, Spinner } from '@/components/ui';
+import { Alert, Badge, Button, Card, Modal, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
-import { formatDateTime, formatDay } from '@/lib/overtime-format';
+import { THAI_MONTHS, formatDateTime, formatDay } from '@/lib/overtime-format';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -75,6 +75,8 @@ export default function ScheduleDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   const [conflictResult, setConflictResult] = useState<ConflictCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
@@ -328,6 +330,23 @@ export default function ScheduleDetailPage() {
     }
   }
 
+  async function clearSchedule() {
+    setActionBusy(true);
+    setClearError(null);
+    try {
+      await schedulesApi.clearAssignments(schedule!.id);
+      setClearOpen(false);
+      setActionError(null);
+      setConflictResult(null);
+      discardAiJob();
+      await load();
+    } catch (err) {
+      setClearError(err instanceof ApiError ? err.message : 'ล้างตารางไม่สำเร็จ');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   const today = todayKey();
   const [todayYear, todayMonth] = today.split('-').map(Number);
   const isCurrentMonth = schedule.year === todayYear && schedule.month === todayMonth;
@@ -417,6 +436,18 @@ export default function ScheduleDetailPage() {
             ใช้กำลังคนที่คาดการณ์
           </label>
         )}
+        {editable && schedule.status !== 'APPROVED' && (
+          <Button
+            variant="danger"
+            onClick={() => {
+              setClearError(null);
+              setClearOpen(true);
+            }}
+            disabled={actionBusy || schedule.assignments.length === 0}
+          >
+            ล้างข้อมูล
+          </Button>
+        )}
         <Button variant="ghost" onClick={() => setLogsOpen((v) => !v)}>
           {logsOpen ? 'ซ่อนประวัติการแก้ไข' : 'ดูประวัติการแก้ไข'}
         </Button>
@@ -431,6 +462,27 @@ export default function ScheduleDetailPage() {
           </div>
         )}
       </Card>
+
+      {clearOpen && (
+        <Modal title="ล้างข้อมูลตารางเวร" onClose={() => setClearOpen(false)}>
+          <div className="space-y-4">
+            {clearError && <Alert kind="error">{clearError}</Alert>}
+            <p>
+              เวรและ OT ทั้งหมด <strong>{schedule.assignments.length} เวร</strong> ของ {schedule.ward?.name} เดือน{THAI_MONTHS[schedule.month - 1]}{' '}
+              {schedule.year + 543} จะถูกลบ และกดย้อนกลับไม่ได้
+            </p>
+            <p className="text-sm text-ink-muted">วันลา กฎการจัดเวร รายชื่อบุคลากร และตารางเดือนอื่นไม่เปลี่ยน</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setClearOpen(false)} disabled={actionBusy}>
+                ยกเลิก
+              </Button>
+              <Button variant="danger" onClick={clearSchedule} disabled={actionBusy}>
+                {actionBusy ? 'กำลังล้าง...' : `ล้าง ${schedule.assignments.length} เวร`}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {schedule.status !== 'PUBLISHED' && canEditSchedule(user.role) && (
         <FatiguePreviewCard key={schedule.assignments.map((a) => a.id).join()} scheduleId={schedule.id} />

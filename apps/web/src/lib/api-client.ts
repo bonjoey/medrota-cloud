@@ -459,6 +459,7 @@ export const schedulesApi = {
   claimOvertime: (id: string, assignmentId: string, claimed: boolean) =>
     patch<ScheduleAssignment>(`/schedules/${id}/assignments/${assignmentId}/overtime`, { claimed }),
   removeAssignment: (id: string, assignmentId: string) => del(`/schedules/${id}/assignments/${assignmentId}`),
+  clearAssignments: (id: string) => del<{ cleared: number }>(`/schedules/${id}/assignments`),
   checkConflicts: (id: string) => post<ConflictCheckResult>(`/schedules/${id}/check-conflicts`),
   changeLogs: (id: string) => get<ScheduleChangeLog[]>(`/schedules/${id}/change-logs`),
   submitForReview: (id: string) => post<Schedule>(`/schedules/${id}/submit-review`),

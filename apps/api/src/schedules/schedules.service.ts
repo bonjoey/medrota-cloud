@@ -311,6 +311,53 @@ export class SchedulesService {
     return { success: true };
   }
 
+  /** ล้างเวรและ OT ทั้งเดือนของตารางนี้ วันลา กฎ และเดือนอื่นไม่เปลี่ยน เวรที่ล้างเก็บไว้ในประวัติ */
+  async clearAssignments(scheduleId: string, actor: ActorContext) {
+    await this.getScheduleOrThrow(scheduleId, actor);
+    const cleared = await this.prisma.$transaction(async (tx) => {
+      // ล็อกแถวเดียวกับที่เปลี่ยนสถานะ ไม่ให้ตารางถูกอนุมัติหรือประกาศแทรกระหว่างล้าง
+      const [row] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text AS status FROM schedules WHERE id = ${scheduleId} FOR UPDATE`;
+      if (row?.status !== 'DRAFT' && row?.status !== 'REVIEW') {
+        throw new ConflictException(
+          row?.status === 'APPROVED'
+            ? 'ตารางเวรอนุมัติแล้ว ให้ตีกลับไปแก้ไขก่อนจึงล้างได้'
+            : 'ตารางเวรที่ประกาศใช้แล้วล้างไม่ได้',
+        );
+      }
+      const assignments = await tx.scheduleAssignment.findMany({
+        where: { scheduleId },
+        select: { userId: true, shiftTypeId: true, date: true, isOvertime: true },
+        orderBy: [{ date: 'asc' }, { userId: 'asc' }],
+      });
+      if (assignments.length === 0) return 0;
+      await tx.scheduleAssignment.deleteMany({ where: { scheduleId } });
+      await tx.scheduleChangeLog.create({
+        data: {
+          scheduleId,
+          changedById: actor.userId,
+          changeType: 'CLEAR',
+          beforeJson: { assignments: assignments.map((a) => ({ ...a, date: a.date.toISOString().slice(0, 10) })) },
+          afterJson: { assignmentCount: 0 },
+        },
+      });
+      return assignments.length;
+    });
+    if (cleared > 0) {
+      await this.auditLog.record({
+        hospitalId: actor.hospitalId,
+        actorId: actor.userId,
+        actorRole: actor.role,
+        action: 'CLEAR',
+        entityType: 'Schedule',
+        entityId: scheduleId,
+        beforeJson: { assignmentCount: cleared },
+        afterJson: { assignmentCount: 0 },
+      });
+    }
+    return { cleared };
+  }
+
   /**
    * FR-A10 (Sprint 3): ตรวจความขัดแย้งของตารางเวรกับกฎระเบียบทุกข้อ "ในโหมดตรวจสอบ"
    * โดยส่งข้อมูลให้ services/ai ประเมิน (ADR-0002 — ตรรกะกฎชุดเดียวกับที่ AI Solver ใช้)

@@ -221,7 +221,12 @@ export default function SchedulingRulesPage() {
                   </td>
                   <td className="px-4 py-3">{RULE_LABELS[r.ruleKey] ?? r.ruleKey}</td>
                   <td className="px-4 py-3">{wards.find((w) => w.id === r.wardId)?.name ?? 'ทั้งโรงพยาบาล'}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-gray-500">{JSON.stringify(r.parameters)}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-gray-500">
+                    {JSON.stringify(r.parameters)}
+                    {r.ruleKey === 'MIN_STAFF_PER_SHIFT' && !r.parameters.shiftCode && (
+                      <p className="font-sans text-sm text-risk-critical">ยังไม่ได้เลือกเวร กด แก้ไข เพื่อเลือก</p>
+                    )}
+                  </td>
                   <td className="px-4 py-3">{r.weight ?? '—'}</td>
                   <td className="px-4 py-3">
                     <Badge color={r.isActive ? '#16A34A' : '#9CA3AF'}>{r.isActive ? 'ใช้งาน' : 'ปิด'}</Badge>
@@ -287,7 +292,7 @@ export default function SchedulingRulesPage() {
             {form.ruleKey === 'MIN_STAFF_PER_SHIFT' && (
               <>
                 <Field label="ประเภทเวร">
-                  <select className={inputClass} value={form.shiftCode} onChange={(e) => setForm({ ...form, shiftCode: e.target.value })}>
+                  <select required className={inputClass} value={form.shiftCode} onChange={(e) => setForm({ ...form, shiftCode: e.target.value })}>
                     <option value="">— เลือกประเภทเวร —</option>
                     {shiftTypes.map((s) => (
                       <option key={s.id} value={s.code}>
