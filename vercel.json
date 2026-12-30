@@ -1,37 +1,85 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["hnd1"],
+  "regions": [
+    "hnd1"
+  ],
   "services": {
-    "web": {
-      "root": "apps/web/",
-      "framework": "nextjs"
-    },
-    "api": {
-      "root": "apps/api/",
-      "runtime": "container",
-      "entrypoint": "Dockerfile",
-      "command": ["sh", "-c", "NODE_ENV=production PORT=80 exec node dist/main.js"],
-      "bindings": [{ "type": "service", "service": "ai", "format": "url", "env": "AI_SERVICE_BASE_URL" }]
-    },
-    "ai": {
+    "current": {
       "root": "services/ai/",
       "runtime": "container",
       "entrypoint": "Dockerfile",
-      "command": ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port 80"]
+      "command": [
+        "sh",
+        "-c",
+        "exec python -m uvicorn app.main:app --host 0.0.0.0 --port 80"
+      ]
+    },
+    "dual": {
+      "root": "services/ai/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "command": [
+        "sh",
+        "-c",
+        "exec python dual.py"
+      ]
+    },
+    "plain": {
+      "root": "services/ai/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "command": [
+        "sh",
+        "-c",
+        "exec python -m http.server 80"
+      ]
+    },
+    "nouvloop": {
+      "root": "services/ai/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "command": [
+        "sh",
+        "-c",
+        "exec python -m uvicorn app.main:app --host 0.0.0.0 --port 80 --loop asyncio --http h11"
+      ]
+    },
+    "slim": {
+      "root": "services/ai/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile.slim"
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "api" } },
-    { "source": "/(.*)", "destination": { "service": "web" } }
-  ],
-  "daemons": {
-    "ai-worker": {
-      "root": "services/ai/",
-      "entrypoint": "Dockerfile",
-      "command": ["python", "-m", "app.worker"],
-      "instances": { "hnd1": 1 },
-      "resources": { "requests": { "memory": "1Gi" } },
-      "terminationGracePeriodSeconds": 120
+    {
+      "source": "/current/(.*)",
+      "destination": {
+        "service": "current"
+      }
+    },
+    {
+      "source": "/dual/(.*)",
+      "destination": {
+        "service": "dual"
+      }
+    },
+    {
+      "source": "/plain/(.*)",
+      "destination": {
+        "service": "plain"
+      }
+    },
+    {
+      "source": "/nouvloop/(.*)",
+      "destination": {
+        "service": "nouvloop"
+      }
+    },
+    {
+      "source": "/slim/(.*)",
+      "destination": {
+        "service": "slim"
+      }
     }
-  }
+  ]
 }
