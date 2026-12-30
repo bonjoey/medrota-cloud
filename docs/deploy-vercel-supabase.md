@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `web` | Vercel (Next.js) | รับทุกเส้นทางที่ไม่ใช่ `/api` |
 | `api` | Vercel container จาก `apps/api/Dockerfile` | โดเมนเดียวกับเว็บ ที่ `/api` |
-| `ai` | Vercel container จาก `services/ai/Dockerfile` | เรียกจากภายนอกไม่ได้ และต้องมี `AI_SERVICE_TOKEN` |
+| `ai` | Vercel container จาก `services/ai/Dockerfile.web` (ชุดเล็ก ยังไม่มีคาดการณ์กำลังคน) | เรียกจากภายนอกไม่ได้ และต้องมี `AI_SERVICE_TOKEN` |
 | `ai-worker` | Vercel Daemon | จัดเวรด้วย AI ทำงานเฉพาะ production |
 | ฐานข้อมูล | Supabase | |
 | คิวงาน | Redis เช่น Upstash | BullMQ ถาม Redis ตลอดเวลา ให้เลือกแพ็กเกจแบบเหมาจ่าย และปิด eviction |
