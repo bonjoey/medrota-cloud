@@ -29,6 +29,7 @@ import { Alert, Badge, Button, Card, Modal, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
 import { THAI_MONTHS, formatDateTime, formatDay } from '@/lib/overtime-format';
+import { DeleteScheduleModal, canDeleteSchedule } from '@/components/delete-schedule';
 import { RuleWarnings } from '@/components/rule-warnings';
 import { RULE_LABELS } from '@/lib/rule-labels';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
@@ -78,6 +79,7 @@ export default function ScheduleDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
   const [conflictResult, setConflictResult] = useState<ConflictCheckResult | null>(null);
@@ -404,6 +406,11 @@ export default function ScheduleDetailPage() {
           ← ตารางเวรทั้งหมด
         </button>
         <Badge color={STATUS_COLORS[schedule.status]}>{STATUS_LABELS[schedule.status]}</Badge>
+        {canDeleteSchedule(schedule.status) && canEditSchedule(user.role) && (
+          <button onClick={() => setDeleteOpen(true)} className="ml-auto text-sm text-risk-critical hover:underline">
+            ลบตารางเวร
+          </button>
+        )}
       </div>
       <RosterToolbar
         title="ตารางเวร"
@@ -523,6 +530,13 @@ export default function ScheduleDetailPage() {
         )}
       </Card>
 
+      {deleteOpen && (
+        <DeleteScheduleModal
+          schedule={{ id: schedule.id, month: schedule.month, year: schedule.year, wardName: schedule.ward?.name, shiftCount: schedule.assignments.length }}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={() => router.push('/schedules')}
+        />
+      )}
       {clearOpen && (
         <Modal title="ล้างข้อมูลตารางเวร" onClose={() => setClearOpen(false)}>
           <div className="space-y-4">

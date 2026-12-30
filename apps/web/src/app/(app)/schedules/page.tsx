@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { canEditSchedule } from '@/lib/roles';
 import { ApiError, schedulesApi, wardsApi, type Schedule, type ScheduleStatus, type Ward } from '@/lib/api-client';
 import { THAI_MONTHS } from '@/lib/overtime-format';
+import { DeleteScheduleModal, canDeleteSchedule, type DeletableSchedule } from '@/components/delete-schedule';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -30,6 +31,7 @@ export default function SchedulesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [deleting, setDeleting] = useState<DeletableSchedule | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [newWardId, setNewWardId] = useState('');
   const now = useMemo(() => new Date(), []);
@@ -116,7 +118,23 @@ export default function SchedulesPage() {
                   <td className="px-4 py-3">
                     <Badge color={STATUS_COLORS[s.status]}>{STATUS_LABELS[s.status]}</Badge>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                    {canCreate && canDeleteSchedule(s.status) && (
+                      <button
+                        onClick={() =>
+                          setDeleting({
+                            id: s.id,
+                            month: s.month,
+                            year: s.year,
+                            wardName: s.ward?.name ?? wards.find((w) => w.id === s.wardId)?.name,
+                            shiftCount: s._count?.assignments ?? 0,
+                          })
+                        }
+                        className="mr-4 text-risk-critical hover:underline"
+                      >
+                        ลบตารางเวร
+                      </button>
+                    )}
                     <Link href={`/schedules/${s.id}`} className="text-brand hover:underline">
                       เปิดตาราง →
                     </Link>
@@ -127,6 +145,17 @@ export default function SchedulesPage() {
           </table>
         )}
       </Card>
+
+      {deleting && (
+        <DeleteScheduleModal
+          schedule={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            load();
+          }}
+        />
+      )}
 
       {modalOpen && (
         <Modal title="สร้างตารางเวรใหม่" onClose={() => setModalOpen(false)}>

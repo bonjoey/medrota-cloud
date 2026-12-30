@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { isNursing } from '../common/utils/position-level.util';
 import { OvertimeService } from '../overtime/overtime.service';
 import { CurrentUserPayload } from '../common/decorators/current-user.decorator';
@@ -96,7 +97,7 @@ export class SchedulesService {
         ...(query.year ? { year: query.year } : {}),
         ...(actor.role === 'HEAD_NURSE' ? { wardId: actor.wardId ?? undefined } : {}),
       },
-      include: { ward: true },
+      include: { ward: true, _count: { select: { assignments: true } } },
       orderBy: [{ year: 'desc' }, { month: 'desc' }],
     });
   }
@@ -311,25 +312,48 @@ export class SchedulesService {
     return { success: true };
   }
 
+  /** ลบตารางที่ยังไม่อนุมัติ พร้อมเวรและประวัติการแก้ไข สำเนาเวรที่ลบเก็บไว้ใน audit log */
+  async remove(id: string, actor: ActorContext) {
+    const schedule = await this.getScheduleOrThrow(id, actor);
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      const assignments = await this.lockUnapproved(tx, id, 'ลบ');
+      await tx.scheduleAssignment.deleteMany({ where: { scheduleId: id } });
+      await tx.scheduleChangeLog.deleteMany({ where: { scheduleId: id } });
+      await tx.schedule.delete({ where: { id } });
+      return assignments;
+    });
+    await this.auditLog.record({
+      hospitalId: actor.hospitalId,
+      actorId: actor.userId,
+      actorRole: actor.role,
+      action: 'DELETE',
+      entityType: 'Schedule',
+      entityId: id,
+      beforeJson: { wardId: schedule.wardId, month: schedule.month, year: schedule.year, status: schedule.status, assignments: deleted },
+    });
+    return { deleted: deleted.length };
+  }
+
+  /** ล็อกตารางไม่ให้ถูกอนุมัติหรือประกาศแทรก แล้วคืนเวรทั้งหมดสำหรับเก็บเป็นประวัติ */
+  private async lockUnapproved(tx: Prisma.TransactionClient, scheduleId: string, verb: 'ลบ' | 'ล้าง') {
+    const [row] = await tx.$queryRaw<Array<{ status: string }>>`
+      SELECT status::text AS status FROM schedules WHERE id = ${scheduleId} FOR UPDATE`;
+    if (!row) throw new NotFoundException('ไม่พบตารางเวร');
+    if (row.status === 'APPROVED') throw new ConflictException(`ตารางเวรอนุมัติแล้ว ให้ตีกลับไปแก้ไขก่อนจึง${verb}ได้`);
+    if (row.status === 'PUBLISHED') throw new ConflictException(`ตารางเวรที่ประกาศใช้แล้ว${verb}ไม่ได้`);
+    const rows = await tx.scheduleAssignment.findMany({
+      where: { scheduleId },
+      select: { userId: true, shiftTypeId: true, date: true, isOvertime: true },
+      orderBy: [{ date: 'asc' }, { userId: 'asc' }],
+    });
+    return rows.map((a) => ({ ...a, date: a.date.toISOString().slice(0, 10) }));
+  }
+
   /** ล้างเวรและ OT ทั้งเดือนของตารางนี้ วันลา กฎ และเดือนอื่นไม่เปลี่ยน เวรที่ล้างเก็บไว้ในประวัติ */
   async clearAssignments(scheduleId: string, actor: ActorContext) {
     await this.getScheduleOrThrow(scheduleId, actor);
     const cleared = await this.prisma.$transaction(async (tx) => {
-      // ล็อกแถวเดียวกับที่เปลี่ยนสถานะ ไม่ให้ตารางถูกอนุมัติหรือประกาศแทรกระหว่างล้าง
-      const [row] = await tx.$queryRaw<Array<{ status: string }>>`
-        SELECT status::text AS status FROM schedules WHERE id = ${scheduleId} FOR UPDATE`;
-      if (row?.status !== 'DRAFT' && row?.status !== 'REVIEW') {
-        throw new ConflictException(
-          row?.status === 'APPROVED'
-            ? 'ตารางเวรอนุมัติแล้ว ให้ตีกลับไปแก้ไขก่อนจึงล้างได้'
-            : 'ตารางเวรที่ประกาศใช้แล้วล้างไม่ได้',
-        );
-      }
-      const assignments = await tx.scheduleAssignment.findMany({
-        where: { scheduleId },
-        select: { userId: true, shiftTypeId: true, date: true, isOvertime: true },
-        orderBy: [{ date: 'asc' }, { userId: 'asc' }],
-      });
+      const assignments = await this.lockUnapproved(tx, scheduleId, 'ล้าง');
       if (assignments.length === 0) return 0;
       await tx.scheduleAssignment.deleteMany({ where: { scheduleId } });
       await tx.scheduleChangeLog.create({
@@ -337,7 +361,7 @@ export class SchedulesService {
           scheduleId,
           changedById: actor.userId,
           changeType: 'CLEAR',
-          beforeJson: { assignments: assignments.map((a) => ({ ...a, date: a.date.toISOString().slice(0, 10) })) },
+          beforeJson: { assignments },
           afterJson: { assignmentCount: 0 },
         },
       });

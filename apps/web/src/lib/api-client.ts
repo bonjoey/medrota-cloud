@@ -224,6 +224,8 @@ export interface Schedule {
   year: number;
   status: ScheduleStatus;
   publishedAt?: string | null;
+  /** มีเฉพาะในรายการตาราง */
+  _count?: { assignments: number };
 }
 
 export interface ScheduleAssignment {
@@ -463,6 +465,8 @@ export const schedulesApi = {
   claimOvertime: (id: string, assignmentId: string, claimed: boolean) =>
     patch<ScheduleAssignment>(`/schedules/${id}/assignments/${assignmentId}/overtime`, { claimed }),
   removeAssignment: (id: string, assignmentId: string) => del(`/schedules/${id}/assignments/${assignmentId}`),
+  /** ลบทั้งตาราง เฉพาะที่ยังไม่อนุมัติ */
+  remove: (id: string) => del<{ deleted: number }>(`/schedules/${id}`),
   clearAssignments: (id: string) => del<{ cleared: number }>(`/schedules/${id}/assignments`),
   checkConflicts: (id: string) => post<ConflictCheckResult>(`/schedules/${id}/check-conflicts`),
   changeLogs: (id: string) => get<ScheduleChangeLog[]>(`/schedules/${id}/change-logs`),

@@ -1852,6 +1852,53 @@ def _(t):
     return f'12 ชม.: {sorted(letters)} ไม่มีเวรที่คนขาด / กลับไป 8 ชม.: {sorted(back)}'
 
 
+@test(78, A)
+def _(t):
+    """ลบตารางเวรที่ยังไม่อนุมัติ: ถามยืนยัน ลบได้ทั้งจากรายการและหน้าตาราง ที่อนุมัติหรือประกาศแล้วลบไม่ได้"""
+    api = """async ([method, path]) => {
+        const token = localStorage.getItem('accessToken');
+        const r = await fetch('/api/v1' + path, { method, headers: { Authorization: `Bearer ${token}` } });
+        return [r.status, await r.json()];
+    }"""
+    g = t.open('/schedules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    everything = g.evaluate(api, ['GET', '/schedules'])[1]
+    for i in range(rows.count()):
+        text = rows.nth(i).inner_text()
+        assert ('ลบตารางเวร' in text) == ('ร่าง' in text or 'รอตรวจทาน' in text), text
+    locked = [s for s in everything if s['status'] in ('APPROVED', 'PUBLISHED')]
+    assert {s['status'] for s in locked} == {'APPROVED', 'PUBLISHED'}, [s['status'] for s in everything]
+    for s in locked:
+        code, body = g.evaluate(api, ['DELETE', f"/schedules/{s['id']}"])
+        assert code == 409, (s['status'], code, body)
+    leaves = len(g.evaluate(api, ['GET', '/leaves?status=APPROVED'])[1])
+    target = next(s for s in everything if s['status'] in ('DRAFT', 'REVIEW') and s['_count']['assignments'] > 0)
+    row = rows.nth([s['id'] for s in everything].index(target['id']))
+    btn(row, 'ลบตารางเวร').click()
+    expect(modal(g)).to_contain_text(f"{target['_count']['assignments']} เวร")
+    t.shot()
+    btn(modal(g), 'ยกเลิก').click()
+    assert g.evaluate(api, ['GET', f"/schedules/{target['id']}"])[0] == 200
+    btn(row, 'ลบตารางเวร').click()
+    btn(modal(g), 'ยืนยันลบ').click()
+    expect(rows).to_have_count(len(everything) - 1)
+    t.shot()
+    assert g.evaluate(api, ['GET', f"/schedules/{target['id']}"])[0] == 404
+    left = g.evaluate(api, ['GET', '/schedules'])[1]
+    assert {s['id']: s['_count'] for s in left} == {s['id']: s['_count'] for s in everything if s['id'] != target['id']}
+    assert len(g.evaluate(api, ['GET', '/leaves?status=APPROVED'])[1]) == leaves
+
+    # สร้างเดือนเดิมใหม่ได้ แล้วลบจากหน้าตาราง
+    create_schedule(g, target['ward']['name'])
+    g.wait_for_url('**/schedules/*')
+    g.get_by_role('button', name='ลบตารางเวร').click()
+    btn(modal(g), 'ยืนยันลบ').click()
+    g.wait_for_url('**/schedules')
+    expect(rows).to_have_count(len(everything) - 1)
+    return f"ลบ {target['ward']['name']} {target['_count']['assignments']} เวร ตารางอื่น {len(left)} ตารางครบ อนุมัติ/ประกาศแล้วลบไม่ได้ {len(locked)} ตาราง"
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])
