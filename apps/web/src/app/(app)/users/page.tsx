@@ -13,6 +13,7 @@ import {
   type UserRecord,
   type Ward,
 } from '@/lib/api-client';
+import { PhotoPicker } from '@/components/photo-picker';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
@@ -64,6 +65,8 @@ export default function UsersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<UserRecord | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [savedPhoto, setSavedPhoto] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -90,6 +93,8 @@ export default function UsersPage() {
 
   function openCreate() {
     setEditing(null);
+    setPhoto(null);
+    setSavedPhoto(null);
     setForm(emptyForm);
     setFormError(null);
     setModalOpen(true);
@@ -97,6 +102,15 @@ export default function UsersPage() {
 
   function openEdit(u: UserRecord) {
     setEditing(u);
+    setPhoto(null);
+    setSavedPhoto(null);
+    usersApi
+      .photo(u.id)
+      .then(({ dataUrl }) => {
+        setPhoto(dataUrl);
+        setSavedPhoto(dataUrl);
+      })
+      .catch(() => undefined);
     setForm({
       employeeCode: u.employeeCode,
       fullName: u.fullName,
@@ -117,27 +131,35 @@ export default function UsersPage() {
     setFormError(null);
     setSaving(true);
     try {
+      let userId = editing?.id;
       if (editing) {
         await usersApi.update(editing.id, {
           fullName: form.fullName,
           email: form.email || undefined,
-          phone: form.phone || undefined,
+          phone: form.phone.trim(),
           role: form.role,
           positionLevel: form.positionLevel,
           primaryWardId: form.primaryWardId || undefined,
           employmentEndDate: form.employmentEndDate || null,
         });
       } else {
-        await usersApi.create({
+        const created = await usersApi.create({
           employeeCode: form.employeeCode,
           fullName: form.fullName,
           email: form.email || undefined,
-          phone: form.phone || undefined,
+          phone: form.phone.trim(),
           password: form.password,
           role: form.role,
           positionLevel: form.positionLevel,
           primaryWardId: form.primaryWardId || undefined,
         });
+        userId = created.id;
+        // ถ้าบันทึกรูปไม่สำเร็จ กดบันทึกอีกครั้งต้องเป็นการแก้ไขคนเดิม ไม่ใช่สร้างซ้ำ
+        setEditing(created);
+      }
+      if (userId && photo !== savedPhoto) {
+        await usersApi.savePhoto(userId, photo);
+        setSavedPhoto(photo);
       }
       setModalOpen(false);
       await load();
@@ -223,6 +245,7 @@ export default function UsersPage() {
       {modalOpen && (
         <Modal title={editing ? 'แก้ไขผู้ใช้' : 'เพิ่มผู้ใช้ใหม่'} onClose={() => setModalOpen(false)}>
           <form onSubmit={handleSubmit} className="space-y-3">
+            <PhotoPicker name={form.fullName} photo={photo} onChange={setPhoto} disabled={saving} size={72} />
             {!editing && (
               <Field label="รหัสประจำตัว">
                 <input
@@ -249,8 +272,15 @@ export default function UsersPage() {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Field>
-            <Field label="เบอร์โทร (ไม่บังคับ)">
+            <Field label="เบอร์โทรศัพท์">
               <input
+                type="tel"
+                required
+                inputMode="tel"
+                autoComplete="off"
+                pattern="0([ \-]?[0-9]){8,9}"
+                title="ตัวเลข 9-10 หลัก ขึ้นต้นด้วย 0 เช่น 081-234-5678"
+                placeholder="เช่น 081-234-5678"
                 className={inputClass}
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}

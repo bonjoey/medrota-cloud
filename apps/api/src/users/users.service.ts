@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +12,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { AuthService } from '../auth/auth.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { photoProblem } from '../common/utils/photo.util';
 import { ChangePasswordDto } from '../auth/dto/change-password.dto';
 
 interface ActorContext {
@@ -96,6 +98,9 @@ export class UsersService {
     const before = await this.findOne(id, actor);
     this.assertWardScope((before as { primaryWardId?: string | null }).primaryWardId, actor);
 
+    // ข้อมูลที่นำเข้ามาอาจไม่มีเบอร์ ต้องกรอกเมื่อแก้ไขครั้งแรก
+    if (!(dto.phone ?? (before as { phone?: string | null }).phone)) throw new BadRequestException('กรุณากรอกเบอร์โทรศัพท์');
+
     const user = await this.prisma.user.update({
       where: { id },
       data: {
@@ -166,6 +171,63 @@ export class UsersService {
     });
 
     return this.sanitize(user);
+  }
+
+  /** รูปของคนในหอเดียวกันเท่านั้น ผู้ดูแลระบบเลือกหอได้ */
+  async wardPhotos(wardId: string | undefined, actor: ActorContext): Promise<Record<string, string>> {
+    const isAdmin = actor.role === 'SUPER_ADMIN' || actor.role === 'WARD_ADMIN';
+    const ward = isAdmin && wardId ? wardId : actor.wardId;
+    if (!ward) return {};
+    const rows = await this.readPhotos(() =>
+      this.prisma.userPhoto.findMany({ where: { user: { hospitalId: actor.hospitalId, primaryWardId: ward } }, select: { userId: true, dataUrl: true } }),
+    );
+    return Object.fromEntries(rows.map((r) => [r.userId, r.dataUrl]));
+  }
+
+  async photo(id: string, actor: ActorContext): Promise<{ dataUrl: string | null }> {
+    const target = await this.prisma.user.findFirst({ where: { id, hospitalId: actor.hospitalId }, select: { primaryWardId: true } });
+    const isAdmin = actor.role === 'SUPER_ADMIN' || actor.role === 'WARD_ADMIN';
+    const allowed = target && (isAdmin || id === actor.userId || (target.primaryWardId !== null && target.primaryWardId === actor.wardId));
+    if (!allowed) throw new NotFoundException('ไม่พบผู้ใช้งาน');
+    const [row] = await this.readPhotos(() => this.prisma.userPhoto.findMany({ where: { userId: id }, select: { dataUrl: true } }));
+    return { dataUrl: row?.dataUrl ?? null };
+  }
+
+  /** dataUrl = null คือลบรูป */
+  async savePhoto(id: string, dataUrl: string | null, actor: ActorContext) {
+    await this.findOne(id, actor);
+    const problem = dataUrl === null ? null : photoProblem(dataUrl);
+    if (problem) throw new BadRequestException(problem);
+    try {
+      if (dataUrl === null) await this.prisma.userPhoto.deleteMany({ where: { userId: id } });
+      else await this.prisma.userPhoto.upsert({ where: { userId: id }, create: { userId: id, dataUrl }, update: { dataUrl } });
+    } catch (error) {
+      if (this.photoTableMissing(error)) throw new ServiceUnavailableException('ยังบันทึกรูปไม่ได้ ผู้ดูแลระบบต้องอัปเดตฐานข้อมูลก่อน');
+      throw error;
+    }
+    await this.auditLog.record({
+      hospitalId: actor.hospitalId,
+      actorId: actor.userId,
+      actorRole: actor.role,
+      action: dataUrl === null ? 'DELETE' : 'UPDATE',
+      entityType: 'UserPhoto',
+      entityId: id,
+    });
+    return { success: true };
+  }
+
+  /** รูปเป็นส่วนเสริม ถ้าฐานข้อมูลยังไม่ได้อัปเดต ตารางเวรต้องยังเปิดได้ */
+  private async readPhotos<T>(read: () => Promise<T[]>): Promise<T[]> {
+    try {
+      return await read();
+    } catch (error) {
+      if (this.photoTableMissing(error)) return [];
+      throw error;
+    }
+  }
+
+  private photoTableMissing(error: unknown): boolean {
+    return (error as { code?: string }).code === 'P2021';
   }
 
   /** NFR-02: ผู้ใช้เปลี่ยนรหัสผ่านของตนเอง — ต้องยืนยันรหัสผ่านเดิมก่อนเสมอ */

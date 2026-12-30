@@ -25,7 +25,8 @@ import {
   canReviewOvertime,
   canViewUsers,
 } from '@/lib/roles';
-import { notificationsApi, type Role } from '@/lib/api-client';
+import { PHOTO_CHANGED } from '@/lib/photo';
+import { notificationsApi, usersApi, type Role } from '@/lib/api-client';
 import { Avatar } from '@/components/ui';
 import { BrandLogo } from '@/components/brand-logo';
 
@@ -278,6 +279,7 @@ function Rail({ groups, activeHref, pathname, onExpand }: NavProps & { onExpand:
 }
 
 function UserMenu() {
+  const [photo, setPhoto] = useState<string | null>(null);
   const { user, logout } = useAuth();
   const hospital = useHospital();
   const [open, setOpen] = useState(false);
@@ -293,6 +295,14 @@ function UserMenu() {
       document.removeEventListener('keydown', close);
     };
   }, []);
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    const refresh = () => usersApi.photo('me').then((p) => setPhoto(p.dataUrl)).catch(() => undefined);
+    refresh();
+    window.addEventListener(PHOTO_CHANGED, refresh);
+    return () => window.removeEventListener(PHOTO_CHANGED, refresh);
+  }, [userId]);
   if (!user) return null;
   const itemClass = 'block w-full px-4 py-2.5 text-left text-base hover:bg-brand-mist';
   return (
@@ -303,7 +313,7 @@ function UserMenu() {
         aria-label={`เมนูผู้ใช้ ${user.fullName}`}
         className="flex h-[55px] items-center gap-2 rounded-lg bg-[#89B3D9] pl-2 pr-1 text-left"
       >
-        <Avatar name={user.fullName} size={32} />
+        <Avatar name={user.fullName} photo={photo ?? undefined} size={32} />
         <span className="hidden max-w-[150px] sm:block">
           <span className="block truncate text-base font-medium leading-5 text-ink">{user.fullName}</span>
           <span className="block truncate text-sm leading-5 text-ink">{hospital?.name}</span>

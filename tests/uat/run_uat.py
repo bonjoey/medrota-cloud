@@ -131,7 +131,7 @@ def check_rules(g):
         btn(g, 'ตรวจกฎการจัดเวร').click()
     g.get_by_text(re.compile('ไม่พบความขัดแย้ง|พบความขัดแย้ง')).first.wait_for()
     g.wait_for_timeout(300)
-    return [x.strip() for x in g.locator('main ul.list-disc > li').all_inner_texts()]
+    return [x.strip() for x in g.locator('[aria-label="รายการขัดแย้ง"] > li').all_inner_texts()]
 
 
 def grid(g):
@@ -233,6 +233,7 @@ def _(t):
     m = modal(g)
     field(m, 'รหัสประจำตัว').fill('AUTO-01')
     field(m, 'ชื่อ-สกุล').fill('ทดสอบ อัตโนมัติ')
+    field(m, 'เบอร์โทรศัพท์').fill('081-234-5678')
     field(m, 'รหัสผ่านเริ่มต้น').fill(args.password)
     btn(m, 'บันทึก').click()
     row = g.locator('tbody tr').filter(has_text='AUTO-01')
@@ -369,11 +370,16 @@ def _(t):
 @test(15, A)
 def _(t):
     g = open_schedule(t, MED2)
-    btn(g, 'ส่งตรวจทาน').click()
+    send = btn(g, 'ส่งตรวจทาน')
+    expect(send).to_be_disabled()
+    g.get_by_text('ก่อน จึงจะส่งตรวจทานได้').wait_for()
+    check_rules(g)
+    expect(send).to_be_enabled()
+    send.click()
     ok = btn(g, 'อนุมัติ')
     ok.wait_for()
     expect(ok).to_be_disabled()
-    g.get_by_text('ให้ไม่พบความขัดแย้งก่อน').wait_for()
+    g.get_by_text('ยังอนุมัติไม่ได้ แก้ความขัดแย้งด้านล่าง').wait_for()
     assert len(check_rules(g)) == 4
     expect(ok).to_be_disabled()
     t.shot()
@@ -449,12 +455,14 @@ def _(t):
     assert check_rules(g) == []
     expect(ok).to_be_enabled()
     t.shot()
-    # แก้เวรหลังตรวจ (เลือกเวรเดิม ตารางจึงเหมือนเดิม) ผลตรวจเก่าต้องใช้ไม่ได้
+    # แก้เวรหลังตรวจ ผลตรวจเก่าต้องใช้ไม่ได้ แก้กลับเหมือนเดิมแล้วใช้ได้อีก
     (name, day), shift = next(iter(shifts_only(grid(g)).items()))
-    set_shift(g, name, day, shift)
+    set_shift(g, name, day, 'วันหยุด')
     expect(ok).to_be_disabled()
     g.get_by_text('ตารางเปลี่ยนหลังตรวจครั้งล่าสุด').wait_for()
     t.shot()
+    set_shift(g, name, day, shift)
+    expect(ok).to_be_enabled()
     assert check_rules(g) == []
     ok.click()
     btn(g, 'ประกาศใช้ตารางเวร').wait_for()
@@ -1538,6 +1546,7 @@ def _(t):
         assert q['วันหยุด'] + used <= 31, q
     p = save(t, lambda: btn(g, 'ส่งออก PDF').click(), 'vacation.pdf')
     pdf_ok(t, p, ['ลงชื่อ'])
+    g.get_by_role('tab', name='รายบุคคล').click()
     table = g.locator('main table').last.locator('tbody tr').filter(has_text=nm)
     cells = table.locator('td').all_inner_texts()
     t.shot(table)
@@ -1553,6 +1562,7 @@ def _(t):
     m = modal(g)
     field(m, 'รหัสประจำตัว').fill('MED2-S1')
     field(m, 'ชื่อ-สกุล').fill('สมศรี ประจำแผนก')
+    field(m, 'เบอร์โทรศัพท์').fill('081-234-5678')
     field(m, 'รหัสผ่านเริ่มต้น').fill(args.password)
     field(m, 'ตำแหน่ง').select_option(label='เจ้าหน้าที่ประจำแผนก')
     field(m, 'หอผู้ป่วย').select_option(label=MED2)
@@ -1897,6 +1907,141 @@ def _(t):
     g.wait_for_url('**/schedules')
     expect(rows).to_have_count(len(everything) - 1)
     return f"ลบ {target['ward']['name']} {target['_count']['assignments']} เวร ตารางอื่น {len(left)} ตารางครบ อนุมัติ/ประกาศแล้วลบไม่ได้ {len(locked)} ตาราง"
+
+
+@test(79, A)
+def _(t):
+    """หน้าตารางเวร: รายการขัดแย้ง 3 คอลัมน์ไม่เกิน 10 บรรทัด แท็บรายบุคคล และหน้าต่างรอระหว่าง AI จัดเวร"""
+    g = t.open('/schedules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    create_schedule(g, 'ศัลยกรรม')  # ถูกลบไปในข้อ 78 จึงเป็นตารางว่าง ทุกวันผิดกฎจำนวนขั้นต่ำ
+    g.wait_for_url('**/schedules/*')
+    btn(g, 'ตรวจกฎการจัดเวร').wait_for()
+    found = check_rules(g)
+    assert len(found) >= 31, len(found)
+    size = """() => { const u = document.querySelector('[aria-label="รายการขัดแย้ง"]'); const s = getComputedStyle(u);
+        return [s.gridTemplateColumns.split(' ').length, u.clientHeight / parseFloat(s.lineHeight), document.documentElement.scrollWidth - innerWidth]; }"""
+    seen = {}
+    for width in (1920, 1440, 900, 390):
+        g.set_viewport_size({'width': width, 'height': 945})
+        g.wait_for_timeout(300)
+        cols, lines, overflow = g.evaluate(size)
+        seen[width] = cols
+        assert lines <= 10.05 and overflow <= 0, (width, cols, lines, overflow)
+        if width in (1920, 390):
+            t.shot()
+    assert seen == {1920: 3, 1440: 3, 900: 2, 390: 1}, seen
+    g.set_viewport_size({'width': 1440, 'height': 900})
+
+    tabs = g.get_by_role('tab')
+    assert tabs.all_inner_texts() == ['ตารางเวร', 'รายบุคคล']
+    expect(g.get_by_role('columnheader', name='ชั่วโมงรวม')).to_have_count(0)
+    tabs.nth(1).click()
+    g.get_by_role('columnheader', name='ชั่วโมงรวม').wait_for()
+    expect(g.locator('tbody td button[aria-label]')).to_have_count(0)
+    t.shot()
+
+    btn(g, 'ให้ AI จัดเวรให้').click()
+    wait = g.get_by_role('dialog', name='AI กำลังจัดเวร')
+    wait.wait_for()
+    assert wait.locator('svg.animate-spin').count() == 1
+    g.wait_for_timeout(1500)
+    if wait.count():
+        t.shot()
+    btn(g, 'ใช้ผลเสนอนี้').wait_for(timeout=180000)
+    expect(wait).to_have_count(0)
+    btn(g, 'ใช้ผลเสนอนี้').click()
+    g.get_by_text('ผลเสนอของ AI').wait_for(state='detached')
+    g.locator('tbody td button').first.wait_for()
+    expect(btn(g, 'ส่งตรวจทาน')).to_be_disabled()
+    fits = g.evaluate("() => document.documentElement.scrollHeight - innerHeight")
+    g.wait_for_timeout(1000)
+    t.shot()
+    tabs.nth(1).click()
+    g.locator('tbody tr').first.wait_for()
+    t.shot()
+    return f'{len(found)} ข้อขัดแย้ง คอลัมน์ตามความกว้างจอ {seen} ส่วนเกินจอหลังจัดเวร {fits}px'
+
+
+def make_photo(path, color, size=(1200, 800)):
+    from PIL import Image, ImageDraw
+    im = Image.new('RGB', size, 'white')
+    d = ImageDraw.Draw(im)
+    w, h = size
+    d.rectangle([w / 2 - h / 2, 0, w / 2 + h / 2, h], fill=color)
+    d.ellipse([w / 2 - 150, 150, w / 2 + 150, 450], fill='#F2C9A1')
+    im.save(path)
+    return path
+
+
+@test(80, A)
+def _(t):
+    """เบอร์โทรศัพท์บังคับกรอก และรูปโปรไฟล์วงกลมแสดงในตารางเวร"""
+    g = t.open('/users')
+    row = g.locator('tbody tr').filter(has_text='MED1-02')
+    row.wait_for()
+    btn(row, 'แก้ไข').click()
+    m = modal(g)
+    phone = field(m, 'เบอร์โทรศัพท์')
+    for bad in ('', '12345', '0812345'):
+        phone.fill(bad)
+        btn(m, 'บันทึก').click()
+        g.wait_for_timeout(200)
+        assert m.is_visible() and not phone.evaluate('e => e.checkValidity()'), bad
+    nurse = next(u for u in g.evaluate("""async () => (await (await fetch('/api/v1/users', { headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` } })).json())""") if u['employeeCode'] == 'MED1-02')
+    call = """async ([method, path, body]) => {
+        const r = await fetch('/api/v1' + path, { method, headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+        return [r.status, await r.json()]; }"""
+    code, body = g.evaluate(call, ['PATCH', f"/users/{nurse['id']}", {'fullName': nurse['fullName']}])
+    assert code == 400 and 'เบอร์โทรศัพท์' in str(body['message']), (code, body)
+    code, body = g.evaluate(call, ['PUT', f"/users/{nurse['id']}/photo", {'dataUrl': 'data:image/svg+xml;base64,PHN2Zz4='}])
+    assert code == 400, (code, body)
+
+    phone.fill('081-234-5678')
+    fake = OUT / 'not-a-photo.png'
+    fake.write_text('hello')
+    m.get_by_label('เลือกรูปโปรไฟล์').set_input_files(fake)
+    m.get_by_role('alert').wait_for()
+    m.get_by_label('เลือกรูปโปรไฟล์').set_input_files(make_photo(OUT / 'face.png', '#2E86C1'))
+    m.locator('img').wait_for()
+    t.shot()
+    btn(m, 'บันทึก').click()
+    m.wait_for(state='detached')
+
+    g = open_schedule(t, MED1)
+    face = g.locator('tbody tr').filter(has_text='MED1-02').locator('th img')
+    face.wait_for()
+    shape = face.evaluate('e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return [b.width, b.height, parseFloat(s.borderTopLeftRadius) >= b.width / 2 || s.borderTopLeftRadius.includes("%"), e.naturalWidth, e.src.length]; }')
+    assert shape[0] == shape[1] and shape[2] and shape[3] == 160 and shape[4] < 80000, shape
+    assert g.locator('tbody th img').count() == 1
+    t.shot(face)
+
+    # เจ้าของรูปเห็นในตารางหน่วยงาน เปลี่ยนรูปเองได้ แต่แก้ของคนอื่นไม่ได้
+    t.login(N)
+    g = t.open('/profile')
+    g.locator('main img').first.wait_for()
+    g.get_by_label('เลือกรูปโปรไฟล์').set_input_files(make_photo(OUT / 'face2.jpg', '#C0392B', (600, 900)))
+    g.get_by_label(re.compile('^เมนูผู้ใช้')).locator('img').wait_for()
+    g.wait_for_timeout(500)
+    t.shot()
+    g = t.open('/department-schedule')
+    g.wait_for_load_state('networkidle')
+    code, body = g.evaluate(call, ['GET', '/users/photos?wardId=00000000-0000-0000-0000-000000000000', None])
+    assert code == 200 and list(body) == [nurse['id']], (code, list(body))
+    code, _b = g.evaluate(call, ['PUT', f"/users/{nurse['id']}/photo", {'dataUrl': 'x'}])
+    assert code == 403, code
+    t.login(H)
+    g = t.open('/profile')
+    code, body = g.evaluate(call, ['GET', '/users/photos', None])
+    assert nurse['id'] in body
+    t.login(N)
+    g = t.open('/profile')
+    btn(g, 'ลบรูป').click()
+    btn(g, 'เพิ่มรูปโปรไฟล์').wait_for()
+    code, body = g.evaluate(call, ['GET', '/users/me/photo', None])
+    assert body == {'dataUrl': None}, body
+    return f'ไม่กรอกเบอร์บันทึกไม่ได้ รูปย่อเหลือ 160x160 ({round(shape[4] * 0.75 / 1000, 1)} KB) เป็นวงกลมในตารางเวร พยาบาลเปลี่ยนและลบรูปตัวเองได้'
 
 
 def main():

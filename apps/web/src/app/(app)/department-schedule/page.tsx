@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, nursePortalApi, type DepartmentScheduleResponse, type ShiftType } from '@/lib/api-client';
+import { ApiError, nursePortalApi, usersApi, type DepartmentScheduleResponse, type ShiftType } from '@/lib/api-client';
 import { sortShiftTypes } from '@/lib/shift-style';
 import { Alert, EmptyState, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
@@ -22,6 +22,10 @@ export default function DepartmentSchedulePage() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ person: RosterPerson; date: string; anchor: DOMRect } | null>(null);
   const close = useCallback(() => setOpen(null), []);
+  const [photos, setPhotos] = useState<Record<string, string>>({});
+  useEffect(() => {
+    usersApi.wardPhotos().then(setPhotos).catch(() => undefined);
+  }, []);
 
   const weeks = useMemo(() => weeksOfMonth(year, month), [year, month]);
   useEffect(() => {
@@ -50,11 +54,11 @@ export default function DepartmentSchedulePage() {
     });
     data?.vacations.forEach((v) => persons.set(v.user.id, { id: v.user.id, name: v.user.fullName, sub: v.user.employeeCode }));
     return {
-      people: [...persons.values()].sort((a, b) => a.name.localeCompare(b.name, 'th')),
+      people: [...persons.values()].map((p) => ({ ...p, photo: photos[p.id] })).sort((a, b) => a.name.localeCompare(b.name, 'th')),
       cells: map,
       shiftTypes: sortShiftTypes([...types.values()]),
     };
-  }, [data]);
+  }, [data, photos]);
 
   function move(step: 1 | -1) {
     if (view === 'week' && weeks[weekIndex + step]) {

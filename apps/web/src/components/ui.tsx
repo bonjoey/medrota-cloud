@@ -201,7 +201,12 @@ export function Segmented<T extends string>({
 }
 
 /** วงกลมอักษรย่อแทนรูปถ่าย (ระบบยังไม่เก็บรูปบุคลากร) */
-export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
+export function Avatar({ name, size = 40, photo }: { name: string; size?: number; photo?: string }) {
+  if (photo) {
+    // data URL ที่ย่อแล้ว จึงไม่ต้องใช้ next/image
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={photo} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
+  }
   const bare = name.replace(/^(นางสาว|นาง|นาย|น\.ส\.|นส\.|พว\.)\s*/, '');
   // สระหน้าไม่ใช่อักษรตัวแรกที่คนใช้เรียกชื่อย่อ
   const initial = bare.replace(/^[เแโใไ]/, '').charAt(0) || '?';

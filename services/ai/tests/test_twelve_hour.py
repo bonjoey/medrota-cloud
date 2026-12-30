@@ -150,3 +150,9 @@ def test_all_rules_together_with_a_subset_of_shifts(allowed):
     )
     assert result.status != "INFEASIBLE", result.infeasible_reason
     assert {a.shift_type_code for a in result.assignments} <= set(allowed)
+
+
+def test_rule_without_a_shift_is_reported_once():
+    rules = [{"rule_key": "MIN_STAFF_PER_SHIFT", "rule_type": "HARD", "parameters": {"shiftCode": "", "min": 5}}]
+    result = check([row("a", 1, "M")], rules)
+    assert not result.is_valid and len(result.violations) == 1 and "ยังไม่ได้เลือกประเภทเวร" in result.violations[0].message

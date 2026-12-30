@@ -1,4 +1,5 @@
 import type { ConflictViolation } from '@/lib/api-client';
+import { FindingList } from '@/components/finding-list';
 import { RULE_LABELS } from '@/lib/rule-labels';
 
 /** ข้อที่ตั้งเป็น "เตือน" สรุปตามกฎก่อน เพราะเดือนหนึ่งอาจมีหลายร้อยรายการ */
@@ -14,11 +15,7 @@ export function RuleWarnings({ warnings }: { warnings: ConflictViolation[] }) {
           <summary className="cursor-pointer">
             {RULE_LABELS[key] ?? key}: {items.length} รายการ จาก {new Set(items.flatMap((w) => w.locations.map((l) => l.user_id))).size} คน
           </summary>
-          <ul className="mt-1 max-h-60 space-y-0.5 overflow-y-auto pl-5">
-            {items.map((w, i) => (
-              <li key={i}>{w.message}</li>
-            ))}
-          </ul>
+          <FindingList label={RULE_LABELS[key] ?? key} items={items.map((w) => w.message)} />
         </details>
       ))}
     </section>

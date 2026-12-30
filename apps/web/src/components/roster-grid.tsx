@@ -11,6 +11,7 @@ export interface RosterPerson {
   id: string;
   name: string;
   sub: string;
+  photo?: string;
 }
 export interface RosterShift {
   id: string;
@@ -137,6 +138,7 @@ export function RosterGrid({
   onCellClick,
   onDropShift,
   emptyLabel,
+  className = '',
 }: {
   people: RosterPerson[];
   days: string[];
@@ -146,16 +148,18 @@ export function RosterGrid({
   onCellClick?: (person: RosterPerson, date: string, anchor: DOMRect) => void;
   onDropShift?: (personId: string, date: string, shiftTypeId: string) => void;
   emptyLabel: string;
+  /** กำหนดความสูงเมื่อต้องการให้เลื่อนในกรอบ หัวตารางจะตรึงไว้ */
+  className?: string;
 }) {
   const today = todayKey();
   const weekend = (d: string) => weekdayOf(d) === 0 || weekdayOf(d) === 6;
   const line = 'border-b border-r border-[#E0E0E0]';
   return (
-    <div className="overflow-x-auto">
+    <div className={`overflow-x-auto ${className}`}>
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: 190 + days.length * (view === 'week' ? 92 : 36) }}>
         <thead>
           <tr>
-            <th className="sticky left-0 z-20 w-[150px] border-b border-[#E0E0E0] bg-white md:w-[190px]">
+            <th className="sticky left-0 top-0 z-30 w-[150px] border-b border-[#E0E0E0] bg-white md:w-[190px]">
               <span className="sr-only">บุคลากร</span>
             </th>
             {days.map((d) => {
@@ -164,7 +168,7 @@ export function RosterGrid({
                 <th
                   key={d}
                   aria-current={d === today ? 'date' : undefined}
-                  className={`${line} px-1 py-2 font-normal ${view === 'week' ? 'text-left md:px-2' : 'text-center'} ${weekend(d) ? 'bg-gray-50' : 'bg-white'}`}
+                  className={`${line} sticky top-0 z-20 px-1 py-2 font-normal ${view === 'week' ? 'text-left md:px-2' : 'text-center'} ${weekend(d) ? 'bg-gray-50' : 'bg-white'}`}
                 >
                   <span className="block truncate text-xs text-ink-muted">{view === 'week' ? WEEKDAYS[w] : WEEKDAYS_SHORT[w]}</span>
                   <span
@@ -191,7 +195,7 @@ export function RosterGrid({
             <tr key={p.id}>
               <th scope="row" className="sticky left-0 z-10 border-b border-[#E0E0E0] bg-white py-1.5 pr-2 text-left font-normal">
                 <span className="flex items-center gap-2">
-                  <Avatar name={p.name} size={view === 'week' ? 40 : 32} />
+                  <Avatar name={p.name} photo={p.photo} size={view === 'week' ? 40 : 32} />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium" title={p.name}>
                       {p.name}

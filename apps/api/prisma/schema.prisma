@@ -172,6 +172,7 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  photo                    UserPhoto?
   scheduleAssignments      ScheduleAssignment[]
   leaveRequests            LeaveRequest[]
   timeAttendanceRecords    TimeAttendanceRecord[]
@@ -187,6 +188,16 @@ model User {
   swapRequestsAsCounterparty ShiftSwapRequest[] @relation("SwapCounterparty")
 
   @@map("users")
+}
+
+/// รูปโปรไฟล์ที่ย่อแล้ว (data URL) แยกตารางไม่ให้ติดไปกับทุกครั้งที่อ่านข้อมูลผู้ใช้
+model UserPhoto {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dataUrl   String
+  updatedAt DateTime @updatedAt
+
+  @@map("user_photos")
 }
 
 /// NFR-02: Refresh Token Rotation — เก็บเป็น hash ไม่เก็บ token ตรง ๆ

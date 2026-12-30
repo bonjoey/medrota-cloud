@@ -1072,6 +1072,16 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
         if rule.rule_key == "MIN_STAFF_PER_SHIFT":
             shift_code = rule.parameters.get("shiftCode")
             min_count = rule.parameters.get("min", 0)
+            if shift_code not in shift_by_code:
+                # แจ้งครั้งเดียว ไม่ใช่ทุกวัน เพราะต้องแก้ที่กฎ ไม่ใช่ที่ตาราง
+                violations.append(
+                    ConflictViolation(
+                        rule_key="MIN_STAFF_PER_SHIFT",
+                        message=f"กฎจำนวนเจ้าหน้าที่ขั้นต่ำ {min_count} คน ยังไม่ได้เลือกประเภทเวร ให้แก้ไขหรือลบกฎนี้ที่ ตั้งค่า > กฎการจัดเวร",
+                        locations=[],
+                    )
+                )
+                continue
             segments = coverage_segments(shift_by_code, shift_code)
             d = date(request.year, request.month, 1)
             while d.month == request.month:

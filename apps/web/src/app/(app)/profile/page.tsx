@@ -7,6 +7,8 @@ import { ApiError, usersApi, wardsApi, type UserRecord } from '@/lib/api-client'
 import { useHospital } from '@/lib/hospital-context';
 import { ROLE_LABELS } from '@/lib/roles';
 import { Alert, Avatar, PageHeader, Spinner } from '@/components/ui';
+import { PhotoPicker } from '@/components/photo-picker';
+import { PHOTO_CHANGED } from '@/lib/photo';
 import { BrandLogo } from '@/components/brand-logo';
 
 export default function ProfilePage() {
@@ -14,7 +16,24 @@ export default function ProfilePage() {
   const [me, setMe] = useState<UserRecord | null>(null);
   const [wardName, setWardName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [savingPhoto, setSavingPhoto] = useState(false);
+
+  async function changePhoto(next: string | null) {
+    setSavingPhoto(true);
+    setError(null);
+    try {
+      await usersApi.savePhoto('me', next);
+      setPhoto(next);
+      window.dispatchEvent(new Event(PHOTO_CHANGED));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'บันทึกรูปไม่สำเร็จ');
+    } finally {
+      setSavingPhoto(false);
+    }
+  }
   useEffect(() => {
+    usersApi.photo('me').then((p) => setPhoto(p.dataUrl)).catch(() => undefined);
     usersApi
       .me()
       .then((u) => {
@@ -39,7 +58,7 @@ export default function ProfilePage() {
           <div className="mx-auto max-w-3xl overflow-hidden rounded-[20px] bg-white shadow-sm">
             <div className="flex flex-wrap items-center gap-4 bg-gradient-to-r from-[#1D7FD6] to-brand p-6 text-white">
               <span className="rounded-full border-4 border-white/70">
-                <Avatar name={me.fullName} size={84} />
+                <Avatar name={me.fullName} photo={photo ?? undefined} size={84} />
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-2xl font-bold">{me.fullName}</p>
@@ -47,6 +66,9 @@ export default function ProfilePage() {
                 <p className="text-base">รหัส {me.employeeCode}</p>
               </div>
               <BrandLogo src={hospital?.logoUrl} alt={hospital?.name ?? 'โลโก้โรงพยาบาล'} size={64} />
+            </div>
+            <div className="border-b border-gray-100 px-6 py-4">
+              <PhotoPicker name={me.fullName} photo={photo} onChange={changePhoto} disabled={savingPhoto} size={56} />
             </div>
             <dl className="divide-y divide-gray-100 px-6">
               {rows.map((r) => (

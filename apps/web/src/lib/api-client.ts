@@ -364,7 +364,7 @@ export interface CreateUserPayload {
   employeeCode: string;
   fullName: string;
   email?: string;
-  phone?: string;
+  phone: string;
   password: string;
   role: Role;
   positionLevel: PositionLevel;
@@ -376,6 +376,10 @@ export const usersApi = {
   me: () => get<UserRecord>('/users/me'),
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
     post('/users/me/change-password', { currentPassword, newPassword }),
+  /** รูปของคนในหอ { userId: dataUrl } */
+  wardPhotos: (wardId?: string) => get<Record<string, string>>(`/users/photos${wardId ? `?wardId=${wardId}` : ''}`),
+  photo: (id: string | 'me') => get<{ dataUrl: string | null }>(`/users/${id}/photo`),
+  savePhoto: (id: string | 'me', dataUrl: string | null) => (dataUrl ? put(`/users/${id}/photo`, { dataUrl }) : del(`/users/${id}/photo`)),
   list: () => get<UserRecord[]>('/users'),
   get: (id: string) => get<UserRecord>(`/users/${id}`),
   create: (data: CreateUserPayload) => post<UserRecord>('/users', data),

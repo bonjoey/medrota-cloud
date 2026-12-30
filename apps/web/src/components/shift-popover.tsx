@@ -92,7 +92,7 @@ export function ShiftCard({
         </button>
       </div>
       <div className="mt-1 flex items-center gap-3">
-        <Avatar name={person.name} />
+        <Avatar name={person.name} photo={person.photo} />
         <div className="min-w-0">
           <p className="truncate font-medium">{person.name}</p>
           <p className="text-sm text-ink-muted">{position ?? person.sub}</p>
@@ -228,7 +228,7 @@ export function ShiftEditor({
         </button>
       </div>
       <div className="mt-2 flex items-center gap-2">
-        <Avatar name={person.name} size={28} />
+        <Avatar name={person.name} photo={person.photo} size={28} />
         <p className="min-w-0 truncate text-sm">
           <span className="font-medium">{person.name}</span> <span className="text-ink-muted">{person.sub}</span>
         </p>
