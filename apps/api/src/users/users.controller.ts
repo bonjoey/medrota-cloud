@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SavePhotoDto } from './dto/save-photo.dto';
 import { ChangePasswordDto } from '../auth/dto/change-password.dto';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -95,5 +96,11 @@ export class UsersController {
   @Post(':id/reactivate')
   reactivate(@Param('id') id: string, @CurrentUser() actor: CurrentUserPayload) {
     return this.usersService.reactivate(id, actor);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN)
+  @Post(':id/reset-password')
+  resetPassword(@Param('id') id: string, @Body() dto: ResetPasswordDto, @CurrentUser() actor: CurrentUserPayload) {
+    return this.usersService.resetPassword(id, dto, actor);
   }
 }

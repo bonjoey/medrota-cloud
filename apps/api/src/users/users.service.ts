@@ -13,6 +13,7 @@ import { AuthService } from '../auth/auth.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { photoProblem } from '../common/utils/photo.util';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from '../auth/dto/change-password.dto';
 
 interface ActorContext {
@@ -113,7 +114,6 @@ export class UsersService {
         ...(dto.employmentEndDate !== undefined
           ? { employmentEndDate: dto.employmentEndDate ? new Date(dto.employmentEndDate) : null }
           : {}),
-        ...(dto.password ? { passwordHash: this.authService.hashPassword(dto.password) } : {}),
       },
     });
 
@@ -132,6 +132,32 @@ export class UsersService {
   }
 
   /** FR-A01: ระงับบัญชี (ไม่ลบจริงเพื่อรักษาความสมบูรณ์ของ Audit Log/ประวัติเวร) */
+  /** ตั้งรหัสใหม่ ปลดล็อกบัญชี และให้ทุกเครื่องที่เข้าอยู่ต้องเข้าสู่ระบบใหม่ */
+  async resetPassword(id: string, dto: ResetPasswordDto, actor: ActorContext) {
+    const target = (await this.findOne(id, actor)) as { role?: string };
+    if (id === actor.userId) throw new BadRequestException('บัญชีของตนเองให้ใช้เมนู เปลี่ยนรหัสผ่าน');
+    if (target.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('ตั้งรหัสผ่านของผู้ดูแลระบบสูงสุดไม่ได้');
+    }
+    const passwordHash = this.authService.hashPassword(dto.password);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id },
+        data: { passwordHash, passwordUpdatedAt: new Date(), mustChangePassword: dto.mustChange, failedLoginAttempts: 0, lockedUntil: null },
+      }),
+      this.prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
+    await this.auditLog.record({
+      hospitalId: actor.hospitalId,
+      actorId: actor.userId,
+      actorRole: actor.role,
+      action: 'RESET_PASSWORD',
+      entityType: 'User',
+      entityId: id,
+    });
+    return { success: true };
+  }
+
   async suspend(id: string, actor: ActorContext) {
     const before = await this.findOne(id, actor);
     this.assertWardScope((before as { primaryWardId?: string | null }).primaryWardId, actor);

@@ -386,6 +386,7 @@ export const usersApi = {
   update: (id: string, data: Partial<CreateUserPayload>) => patch<UserRecord>(`/users/${id}`, data),
   suspend: (id: string) => del(`/users/${id}`),
   reactivate: (id: string) => post(`/users/${id}/reactivate`),
+  resetPassword: (id: string, password: string, mustChange: boolean) => post(`/users/${id}/reset-password`, { password, mustChange }),
 };
 
 export const departmentsApi = {

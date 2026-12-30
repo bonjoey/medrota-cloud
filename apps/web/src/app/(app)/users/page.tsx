@@ -70,6 +70,10 @@ export default function UsersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [resetting, setResetting] = useState<UserRecord | null>(null);
+  const [reset, setReset] = useState({ password: '', confirm: '', mustChange: true });
+  const [notice, setNotice] = useState<string | null>(null);
+
   async function load() {
     setLoading(true);
     setError(null);
@@ -170,6 +174,33 @@ export default function UsersPage() {
     }
   }
 
+  function openReset(u: UserRecord) {
+    setResetting(u);
+    setReset({ password: '', confirm: '', mustChange: true });
+    setFormError(null);
+    setNotice(null);
+  }
+
+  async function handleReset(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resetting) return;
+    if (reset.password !== reset.confirm) {
+      setFormError('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
+      return;
+    }
+    setFormError(null);
+    setSaving(true);
+    try {
+      await usersApi.resetPassword(resetting.id, reset.password, reset.mustChange);
+      setNotice(`ตั้งรหัสผ่านใหม่ให้ ${resetting.employeeCode} ${resetting.fullName} แล้ว`);
+      setResetting(null);
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'ตั้งรหัสผ่านไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function toggleStatus(u: UserRecord) {
     try {
       if (u.status === 'ACTIVE') {
@@ -192,6 +223,7 @@ export default function UsersPage() {
       />
 
       {error && <Alert kind="error">{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
 
       <Card className="mt-4 overflow-x-auto p-0">
         {loading ? (
@@ -223,10 +255,15 @@ export default function UsersPage() {
                     </Badge>
                   </td>
                   {canEdit && (
-                    <td className="px-4 py-3 text-right">
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
                       <button onClick={() => openEdit(u)} className="mr-3 text-brand hover:underline">
                         แก้ไข
                       </button>
+                      {u.id !== me.id && (u.role !== 'SUPER_ADMIN' || me.role === 'SUPER_ADMIN') && (
+                        <button onClick={() => openReset(u)} className="mr-3 text-brand hover:underline">
+                          ตั้งรหัสผ่าน
+                        </button>
+                      )}
                       <button
                         onClick={() => toggleStatus(u)}
                         className={u.status === 'ACTIVE' ? 'text-risk-critical hover:underline' : 'text-risk-normal hover:underline'}
@@ -360,6 +397,52 @@ export default function UsersPage() {
               </Button>
               <Button type="submit" disabled={saving}>
                 {saving ? 'กำลังบันทึก...' : 'บันทึก'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {resetting && (
+        <Modal title="ตั้งรหัสผ่านใหม่" onClose={() => setResetting(null)}>
+          <form onSubmit={handleReset} className="space-y-3">
+            <p className="font-medium">
+              {resetting.employeeCode} · {resetting.fullName}
+            </p>
+            <Field label="รหัสผ่านใหม่">
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                className={inputClass}
+                value={reset.password}
+                onChange={(e) => setReset({ ...reset, password: e.target.value })}
+              />
+              <p className="mt-1 text-sm text-ink-muted">อย่างน้อย 8 ตัวอักษร ต้องมีทั้งตัวอักษรและตัวเลข</p>
+            </Field>
+            <Field label="ยืนยันรหัสผ่านใหม่">
+              <input
+                type="password"
+                required
+                autoComplete="new-password"
+                className={inputClass}
+                value={reset.confirm}
+                onChange={(e) => setReset({ ...reset, confirm: e.target.value })}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={reset.mustChange} onChange={(e) => setReset({ ...reset, mustChange: e.target.checked })} />
+              ให้ผู้ใช้ตั้งรหัสของตนเองเมื่อเข้าใช้ครั้งถัดไป
+            </label>
+            <p className="text-sm text-ink-muted">บัญชีที่ถูกล็อกจะปลดล็อก และเครื่องที่เข้าใช้อยู่ต้องเข้าสู่ระบบใหม่</p>
+            {formError && <Alert kind="error">{formError}</Alert>}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setResetting(null)}>
+                ยกเลิก
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'กำลังบันทึก...' : 'ตั้งรหัสผ่าน'}
               </Button>
             </div>
           </form>

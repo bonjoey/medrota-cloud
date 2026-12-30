@@ -2044,6 +2044,67 @@ def _(t):
     return f'ไม่กรอกเบอร์บันทึกไม่ได้ รูปย่อเหลือ 160x160 ({round(shape[4] * 0.75 / 1000, 1)} KB) เป็นวงกลมในตารางเวร พยาบาลเปลี่ยนและลบรูปตัวเองได้'
 
 
+@test(81, A)
+def _(t):
+    """ผู้ดูแลตั้งรหัสผ่านใหม่ให้บัญชีที่ถูกล็อก"""
+    code, temp = 'MED2-03', args.password + 'New1'
+    t.fresh()
+    for _i in range(5):
+        t.submit_login(code, 'WrongPass99')
+    t.submit_login(code)
+    assert 'ล็อก' in t.page.locator('form p.text-risk-critical').inner_text()
+
+    def reset(must_change):
+        t.login(A)
+        g = t.open('/users')
+        row = g.locator('tbody tr').filter(has_text=code)
+        btn(row, 'ตั้งรหัสผ่าน').click()
+        m = modal(g)
+        field(m, 'รหัสผ่านใหม่').fill(temp)
+        field(m, 'ยืนยันรหัสผ่านใหม่').fill('ไม่ตรง12345')
+        btn(m, 'ตั้งรหัสผ่าน').click()
+        m.get_by_text('รหัสผ่านทั้งสองช่องไม่ตรงกัน').wait_for()
+        field(m, 'ยืนยันรหัสผ่านใหม่').fill(temp)
+        m.get_by_role('checkbox').set_checked(must_change)
+        t.shot()
+        btn(m, 'ตั้งรหัสผ่าน').click()
+        g.get_by_text(f'ตั้งรหัสผ่านใหม่ให้ {code}').wait_for()
+        t.shot()
+
+    reset(False)
+    t.fresh()
+    t.submit_login(code)
+    assert '/login' in t.page.url, 'รหัสเดิมยังใช้ได้'
+    t.submit_login(code, temp)
+    t.page.wait_for_url('**/dashboard')
+    reset(True)
+    t.fresh()
+    t.submit_login(code, temp)
+    t.page.wait_for_url('**/change-password*')
+    # สิทธิ์: ผู้ดูแลโรงพยาบาลแตะผู้ดูแลสูงสุดไม่ได้ และหัวหน้าหอใช้ไม่ได้
+    call = """async ([method, path, body]) => {
+        const r = await fetch('/api/v1' + path, { method, headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+        return [r.status, await r.json()];
+    }"""
+    t.login(A)
+    g = t.open('/users')
+    top = g.locator('tbody tr').filter(has_text=S)
+    top.wait_for()
+    assert btn(top, 'ตั้งรหัสผ่าน').count() == 0
+    _c, users = g.evaluate(call, ['GET', '/users', None])
+    ids = {u['employeeCode']: u['id'] for u in users}
+    body = {'password': temp, 'mustChange': False}
+    assert g.evaluate(call, ['POST', f'/users/{ids[S]}/reset-password', body])[0] == 403
+    assert g.evaluate(call, ['PATCH', f'/users/{ids[S]}', {'password': temp}])[0] == 400
+    assert g.evaluate(call, ['POST', f'/users/{ids[code]}/reset-password', {**body, 'password': 'abcdefgh'}])[0] == 400
+    t.login(H)
+    g = t.open('/users')
+    g.locator('tbody tr').first.wait_for()
+    assert btn(g, 'ตั้งรหัสผ่าน').count() == 0
+    assert g.evaluate(call, ['POST', f'/users/{ids[N]}/reset-password', body])[0] == 403
+    return 'ปลดล็อกและตั้งรหัสใหม่ได้ รหัสเดิมใช้ไม่ได้ เลือกบังคับเปลี่ยนรหัสได้ และสิทธิ์ถูกต้อง'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])
