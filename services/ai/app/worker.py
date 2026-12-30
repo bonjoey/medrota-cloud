@@ -27,6 +27,7 @@ import signal
 
 from bullmq import Worker
 from bullmq.custom_errors import UnrecoverableError
+from ortools.sat.python import cp_model  # noqa: F401 โหลดไว้ก่อน งานแรกจะได้ไม่ช้า
 from pydantic import ValidationError
 
 from app.schemas import ScheduleSuggestRequest

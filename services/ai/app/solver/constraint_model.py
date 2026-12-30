@@ -16,8 +16,7 @@ import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
-
-from ortools.sat.python import cp_model
+from typing import TYPE_CHECKING
 
 from app.schemas import (
     AssignmentExplanation,
@@ -31,6 +30,9 @@ from app.schemas import (
     ScheduleSuggestRequest,
     ScheduleSuggestResult,
 )
+
+if TYPE_CHECKING:
+    from ortools.sat.python import cp_model
 
 # MVP 2 Sprint 6: รายชื่อ Soft Constraint ที่โมเดลเป็น Objective Function จริงแล้ว
 # (ต้องตรงกับ apps/api/src/common/constants/rule-keys.ts::SOFT_RULE_KEYS)
@@ -586,6 +588,10 @@ def solve_schedule(request: ScheduleSuggestRequest) -> ScheduleSuggestResult:
       - กรณี Infeasible ต้องระบุเงื่อนไขที่ขัดแย้งได้ 100%
     """
     start_time = time.monotonic()
+    # โหลดตอนจัดเวรจริง: OR-Tools ดึง pandas มาด้วย ทำให้บริการบน Vercel เปิดพอร์ตไม่ทัน 25 วินาที
+    # ส่วนการตรวจกฎและความเหนื่อยล้าไม่ต้องใช้
+    from ortools.sat.python import cp_model
+
     model = cp_model.CpModel()
     builder = HardConstraintBuilder(model, request)
     builder.build_all()

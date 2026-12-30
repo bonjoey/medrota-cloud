@@ -28,7 +28,7 @@
     "ai-worker": {
       "root": "services/ai/",
       "entrypoint": "Dockerfile",
-      "command": ["sh", "-c", "exec python -m app.worker"],
+      "command": ["python", "-m", "app.worker"],
       "instances": { "hnd1": 1 },
       "resources": { "requests": { "memory": "1Gi" } },
       "terminationGracePeriodSeconds": 120
