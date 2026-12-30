@@ -242,7 +242,7 @@ export function RosterGrid({
                           } ${cell.violation ? 'ring-2 ring-inset ring-risk-critical' : ''} ${dimmed ? 'opacity-20' : ''}`}
                           style={{ background: style.bg, [cell.proposed ? 'borderColor' : 'borderLeftColor']: style === OFF_STYLE ? 'transparent' : style.bar, color: overtime ? OVERTIME_TEXT : style.text }}
                         >
-                          <span className="truncate">{view === 'week' ? name : style.letter}</span>
+                          <span className="truncate">{view === 'month' ? style.letter : style === OFF_STYLE ? `O ${name}` : name}</span>
                         </span>
                       ))}
                     </button>
@@ -281,7 +281,7 @@ export function ShiftLegend({ shiftTypes, draggable = false, showLeave = true }:
       {[OFF_STYLE, VACATION_STYLE, ...(showLeave ? [LEAVE_STYLE] : [])].map((c) => (
         <li key={c.label} className="flex min-w-[80px] items-center rounded border-l-[3px] px-2 py-1 text-base" style={{ background: c.bg, borderColor: c.bar, color: c.text }}>
           {c.label}
-          {c === VACATION_STYLE && <span className="ml-1 text-sm">(V)</span>}
+          {c !== LEAVE_STYLE && <span className="ml-1 text-sm">({c.letter})</span>}
         </li>
       ))}
       <li className="flex min-w-[80px] items-center gap-2 rounded border border-[#E0E0E0] px-2 py-1 text-base">

@@ -80,6 +80,8 @@ export default function ScheduleDetailPage() {
 
   const [conflictResult, setConflictResult] = useState<ConflictCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
+  // เวรชุดที่ตรวจไปแล้ว แก้เวรหลังตรวจ = ผลเดิมใช้อนุมัติไม่ได้
+  const [checkedAssignments, setCheckedAssignments] = useState<ScheduleDetail['assignments'] | null>(null);
 
   const [changeLogs, setChangeLogs] = useState<ScheduleChangeLog[] | null>(null);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -188,6 +190,8 @@ export default function ScheduleDetailPage() {
 
   const editable = schedule.status !== 'PUBLISHED' && canEditSchedule(user.role);
   const canApprove = canApproveSchedule(user.role);
+  const checkIsCurrent = checkedAssignments === schedule.assignments;
+  const passedCheck = checkIsCurrent && conflictResult?.is_valid === true;
 
   /** บันทึกทีละวัน เพราะ API ตรวจกฎรายวัน; คืนข้อความเมื่อมีวันที่บันทึกไม่ได้ (วันที่สำเร็จแล้วยังอยู่) */
   async function saveDays(
@@ -254,6 +258,7 @@ export default function ScheduleDetailPage() {
     try {
       const result = await schedulesApi.checkConflicts(schedule!.id);
       setConflictResult(result);
+      setCheckedAssignments(schedule!.assignments);
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'ตรวจสอบความขัดแย้งไม่สำเร็จ');
     } finally {
@@ -400,7 +405,11 @@ export default function ScheduleDetailPage() {
         )}
         {schedule.status === 'REVIEW' && canApprove && (
           <>
-            <Button onClick={() => runWorkflow('approve')} disabled={actionBusy}>
+            <Button
+              onClick={() => runWorkflow('approve')}
+              disabled={actionBusy || checking || !passedCheck}
+              aria-describedby={passedCheck ? undefined : 'approve-hint'}
+            >
               อนุมัติ
             </Button>
             <Button variant="secondary" onClick={() => runWorkflow('sendBack')} disabled={actionBusy}>
@@ -451,6 +460,15 @@ export default function ScheduleDetailPage() {
         <Button variant="ghost" onClick={() => setLogsOpen((v) => !v)}>
           {logsOpen ? 'ซ่อนประวัติการแก้ไข' : 'ดูประวัติการแก้ไข'}
         </Button>
+        {schedule.status === 'REVIEW' && canApprove && !passedCheck && (
+          <p id="approve-hint" className="order-last w-full text-sm text-ink-muted">
+            {conflictResult && !checkIsCurrent
+              ? 'ตารางเปลี่ยนหลังตรวจครั้งล่าสุด กด "ตรวจกฎการจัดเวร" อีกครั้งก่อนอนุมัติ'
+              : conflictResult
+                ? 'ยังอนุมัติไม่ได้ แก้ความขัดแย้งด้านล่างแล้วกด "ตรวจกฎการจัดเวร" อีกครั้ง'
+                : 'กด "ตรวจกฎการจัดเวร" ให้ไม่พบความขัดแย้งก่อน จึงจะอนุมัติได้'}
+          </p>
+        )}
         {canExportSchedule(user.role) && (
           <div className="ml-auto flex gap-2">
             <Button variant="secondary" onClick={() => downloadScheduleExport(schedule.id, 'pdf')}>
@@ -489,7 +507,7 @@ export default function ScheduleDetailPage() {
       )}
 
       {/* FR-A10: ผลตรวจความขัดแย้ง */}
-      {conflictResult && (
+      {conflictResult && (checkIsCurrent || !conflictResult.is_valid) && (
         <Alert kind={conflictResult.is_valid ? 'success' : 'error'}>
           {conflictResult.is_valid ? (
             'ไม่พบความขัดแย้งกับกฎการจัดเวร'

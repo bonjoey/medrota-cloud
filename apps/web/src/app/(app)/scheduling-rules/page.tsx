@@ -5,12 +5,15 @@ import {
   ApiError,
   schedulingRulesApi,
   shiftTypesApi,
+  usersApi,
   wardsApi,
   type RuleType,
   type SchedulingRule,
   type ShiftType,
+  type UserRecord,
   type Ward,
 } from '@/lib/api-client';
+import { countFromPercent, percentOf } from '@/lib/staff-percent';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 /** ต้องตรงกับ apps/api/src/common/constants/rule-keys.ts เป๊ะ ๆ (ADR-0002) */
@@ -35,6 +38,8 @@ interface FormState {
   ruleKey: string;
   shiftCode: string;
   min: string;
+  /** มีค่าเมื่อผู้ใช้กรอก % เป็นช่องล่าสุด ว่าง = คิด % จากจำนวนคน */
+  minPercent: string | null;
   maxConsecutiveDays: string;
   maxShifts: string;
   weight: string;
@@ -47,6 +52,7 @@ const emptyForm: FormState = {
   ruleKey: HARD_RULE_KEYS[0],
   shiftCode: '',
   min: '1',
+  minPercent: null,
   maxConsecutiveDays: '3',
   maxShifts: '3',
   weight: '5',
@@ -66,6 +72,7 @@ export default function SchedulingRulesPage() {
   const [rules, setRules] = useState<SchedulingRule[]>([]);
   const [wards, setWards] = useState<Ward[]>([]);
   const [shiftTypes, setShiftTypes] = useState<ShiftType[]>([]);
+  const [staff, setStaff] = useState<UserRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +87,8 @@ export default function SchedulingRulesPage() {
     setError(null);
     try {
       const [r, w, s] = await Promise.all([schedulingRulesApi.list(), wardsApi.list(), shiftTypesApi.list()]);
+      // ใช้คิด % เท่านั้น โหลดไม่ได้ก็ยังตั้งกฎเป็นจำนวนคนได้
+      usersApi.list().then(setStaff).catch(() => undefined);
       setRules(r);
       setWards(w);
       setShiftTypes(s);
@@ -110,6 +119,7 @@ export default function SchedulingRulesPage() {
       ruleKey: r.ruleKey,
       shiftCode: typeof p.shiftCode === 'string' ? p.shiftCode : '',
       min: typeof p.min === 'number' ? String(p.min) : '1',
+      minPercent: null,
       maxConsecutiveDays: typeof p.maxConsecutiveDays === 'number' ? String(p.maxConsecutiveDays) : '3',
       maxShifts: typeof p.maxShifts === 'number' ? String(p.maxShifts) : '3',
       weight: r.weight != null ? String(r.weight) : '5',
@@ -164,6 +174,12 @@ export default function SchedulingRulesPage() {
       setError(err instanceof ApiError ? err.message : 'ยืนยันค่าสอบเทียบไม่สำเร็จ');
     }
   }
+
+  /** ฐานของ % นับเหมือนตอนตรวจกฎ คือ RN PN NA ที่ใช้งานอยู่ ไม่รวม จนท. */
+  const nursesIn = (wardId?: string | null) =>
+    staff.filter((u) => u.status === 'ACTIVE' && u.positionLevel !== 'STAFF' && u.primaryWardId && (!wardId || u.primaryWardId === wardId));
+  const nurseCount = nursesIn(form.wardId).length;
+  const manyWards = !form.wardId && new Set(nursesIn().map((u) => u.primaryWardId)).size > 1;
 
   const ruleKeyOptions = form.ruleType === 'HARD' ? HARD_RULE_KEYS : SOFT_RULE_KEYS;
 
@@ -223,6 +239,11 @@ export default function SchedulingRulesPage() {
                   <td className="px-4 py-3">{wards.find((w) => w.id === r.wardId)?.name ?? 'ทั้งโรงพยาบาล'}</td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">
                     {JSON.stringify(r.parameters)}
+                    {r.ruleKey === 'MIN_STAFF_PER_SHIFT' && nursesIn(r.wardId).length > 0 && (
+                      <p className="font-sans text-sm">
+                        {String(r.parameters.min)} คน = {percentOf(Number(r.parameters.min), nursesIn(r.wardId).length)}% ของพยาบาล {nursesIn(r.wardId).length} คน
+                      </p>
+                    )}
                     {r.ruleKey === 'MIN_STAFF_PER_SHIFT' && !r.parameters.shiftCode && (
                       <p className="font-sans text-sm text-risk-critical">ยังไม่ได้เลือกเวร กด แก้ไข เพื่อเลือก</p>
                     )}
@@ -279,7 +300,13 @@ export default function SchedulingRulesPage() {
               </select>
             </Field>
             <Field label="ใช้กับหอผู้ป่วย (ไม่ระบุ = ทั้งโรงพยาบาล)">
-              <select className={inputClass} value={form.wardId} onChange={(e) => setForm({ ...form, wardId: e.target.value })}>
+              <select className={inputClass} value={form.wardId} onChange={(e) => {
+                  const wardId = e.target.value;
+                  const total = nursesIn(wardId).length;
+                  // กรอกเป็น % ไว้ เปลี่ยนหอแล้วต้องคิดจำนวนคนใหม่จากหอนั้น
+                  const min = form.minPercent && total ? String(countFromPercent(Number(form.minPercent), total)) : form.min;
+                  setForm({ ...form, wardId, min });
+                }}>
                 <option value="">— ทั้งโรงพยาบาล —</option>
                 {wards.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -301,16 +328,46 @@ export default function SchedulingRulesPage() {
                     ))}
                   </select>
                 </Field>
-                <Field label="จำนวนขั้นต่ำ (คน)">
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    className={inputClass}
-                    value={form.min}
-                    onChange={(e) => setForm({ ...form, min: e.target.value })}
-                  />
-                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="จำนวนขั้นต่ำ (คน)">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      className={inputClass}
+                      value={form.min}
+                      onChange={(e) => setForm({ ...form, min: e.target.value, minPercent: null })}
+                    />
+                  </Field>
+                  <Field label="คิดเป็น (%)">
+                    <input
+                      type="number"
+                      min="0.1"
+                      max={form.minPercent === null ? undefined : 100}
+                      step="any"
+                      disabled={nurseCount === 0}
+                      className={inputClass}
+                      value={form.minPercent ?? (form.min && nurseCount ? String(percentOf(Number(form.min), nurseCount)) : '')}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          minPercent: e.target.value,
+                          min: Number(e.target.value) > 0 ? String(countFromPercent(Number(e.target.value), nurseCount)) : '',
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+                <p className="text-sm text-ink-muted">
+                  {nurseCount === 0
+                    ? 'ยังไม่มีพยาบาลในหอนี้ จึงคิด % ไม่ได้'
+                    : `คิดจากพยาบาล ${nurseCount} คน (RN PN NA) ถ้าไม่ลงตัวจะปัดขึ้น ระบบใช้จำนวนคนในการตรวจ`}
+                </p>
+                {manyWards && <p className="text-sm text-ink-muted">กฎทั้งโรงพยาบาลใช้จำนวนคนนี้กับทุกหอ ถ้าต้องการ % ของแต่ละหอ ให้เลือกหอผู้ป่วยก่อน</p>}
+                {nurseCount > 0 && Number(form.min) > nurseCount && (
+                  <p className="text-sm text-risk-critical">มากกว่าพยาบาลที่มี ตารางจะไม่มีทางผ่านกฎนี้</p>
+                )}
               </>
             )}
 

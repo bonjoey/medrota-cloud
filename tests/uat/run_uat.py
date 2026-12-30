@@ -370,12 +370,21 @@ def _(t):
 def _(t):
     g = open_schedule(t, MED2)
     btn(g, 'ส่งตรวจทาน').click()
-    btn(g, 'อนุมัติ').click()
-    msg = g.locator('main .bg-red-50').first
-    msg.wait_for()
+    ok = btn(g, 'อนุมัติ')
+    ok.wait_for()
+    expect(ok).to_be_disabled()
+    g.get_by_text('ให้ไม่พบความขัดแย้งก่อน').wait_for()
+    assert len(check_rules(g)) == 4
+    expect(ok).to_be_disabled()
     t.shot()
-    assert btn(g, 'อนุมัติ').count() == 1
-    return msg.inner_text()[:300]
+    sid = g.url.rsplit('/', 1)[1]
+    code, body = g.evaluate("""async (id) => {
+        const token = localStorage.getItem('accessToken');
+        const r = await fetch(`/api/v1/schedules/${id}/approve`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+        return [r.status, await r.json()];
+    }""", sid)
+    assert code == 409, (code, body)
+    return 'พบ 4 ข้อขัดแย้ง ปุ่มอนุมัติกดไม่ได้ และเรียก API ตรงก็ไม่ผ่าน: ' + body['message'][:200]
 
 
 @test(16, A)
@@ -435,7 +444,19 @@ def _(t):
 @test(19, A)
 def _(t):
     g = open_schedule(t, 'ICU')
-    btn(g, 'อนุมัติ').click()
+    ok = btn(g, 'อนุมัติ')
+    expect(ok).to_be_disabled()
+    assert check_rules(g) == []
+    expect(ok).to_be_enabled()
+    t.shot()
+    # แก้เวรหลังตรวจ (เลือกเวรเดิม ตารางจึงเหมือนเดิม) ผลตรวจเก่าต้องใช้ไม่ได้
+    (name, day), shift = next(iter(shifts_only(grid(g)).items()))
+    set_shift(g, name, day, shift)
+    expect(ok).to_be_disabled()
+    g.get_by_text('ตารางเปลี่ยนหลังตรวจครั้งล่าสุด').wait_for()
+    t.shot()
+    assert check_rules(g) == []
+    ok.click()
     btn(g, 'ประกาศใช้ตารางเวร').wait_for()
     t.shot()
     return 'สถานะ: ' + status(g)
@@ -1676,6 +1697,67 @@ def _(t):
     assert code == 400 and 'เลือกประเภทเวร' in body['message'], (code, body)
     btn(modal(g), 'ยกเลิก').click()
     return 'ไม่เลือกเวรแล้วบันทึกไม่ได้ และ API ตอบให้เลือกประเภทเวร'
+
+
+@test(74, S)
+def _(t):
+    """จำนวนขั้นต่ำกรอกเป็นคนหรือ % ก็ได้ แก้ช่องหนึ่งอีกช่องคิดใหม่"""
+    g = t.open('/scheduling-rules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    g.wait_for_timeout(500)
+    before = rows.count()
+    btn(g, '+ เพิ่มกฎ').click()
+    m = modal(g)
+    field(m, 'ใช้กับหอผู้ป่วย').select_option(label=MED1)
+    field(m, 'ประเภทเวร').select_option(index=1)
+    people, pct = field(m, 'จำนวนขั้นต่ำ'), field(m, 'คิดเป็น')
+    total = int(re.search(r'คิดจากพยาบาล (\d+) คน', m.inner_text()).group(1))
+    assert total > 5, total
+    people.fill('5')
+    assert float(pct.input_value()) == round(500 / total, 1), pct.input_value()
+    pct.fill('20')
+    want = -(-20 * total // 100)
+    assert int(people.input_value()) == want, (people.input_value(), want)
+    pct.fill('')
+    assert people.input_value() == ''
+    pct.fill('50')
+    field(m, 'ใช้กับหอผู้ป่วย').select_option(label=SURG)
+    surg = int(re.search(r'คิดจากพยาบาล (\d+) คน', m.inner_text()).group(1))
+    assert int(people.input_value()) == -(-50 * surg // 100), people.input_value()
+    pct.fill('20')
+    want = -(-20 * surg // 100)
+    t.shot()
+    btn(m, 'บันทึก').click()
+    expect(rows).to_have_count(before + 1)
+    row = rows.filter(has_text=SURG)
+    expect(row).to_contain_text(f'"min":{want}')
+    btn(row, 'แก้ไข').click()
+    assert field(modal(g), 'จำนวนขั้นต่ำ').input_value() == str(want)
+    field(modal(g), 'จำนวนขั้นต่ำ').fill('3')
+    btn(modal(g), 'บันทึก').click()
+    expect(row).to_contain_text('"min":3')
+    t.shot(row)
+    g.once('dialog', lambda d: d.accept())
+    btn(row, 'ลบ').click()
+    expect(rows).to_have_count(before)
+    return f'หอ {total} คน: 5 คน = {round(500 / total, 1)}% / หอ {surg} คน: 20% = {want} คน แก้ได้ทั้งสองช่อง'
+
+
+@test(75, A)
+def _(t):
+    """วันหยุดแสดง O ทั้งมุมมองเดือนและสัปดาห์"""
+    g = open_schedule(t, MED1)
+    off = g.locator('tbody td button[aria-label$=" วันหยุด"]')
+    texts = off.all_inner_texts()
+    assert texts and set(x.strip() for x in texts) == {'O'}, set(texts)
+    t.shot()
+    btn(g, 'สัปดาห์').click()
+    g.wait_for_timeout(500)
+    week = {x.strip() for x in off.all_inner_texts()}
+    assert week == {'O วันหยุด'}, week
+    t.shot()
+    return f'วันหยุดในเดือน {len(texts)} ช่องแสดง O ทุกช่อง'
 
 
 def main():
