@@ -421,6 +421,8 @@ export interface CreateShiftTypePayload {
 
 export const shiftTypesApi = {
   list: () => get<ShiftType[]>('/shift-types'),
+  /** เตรียมเวร 12 ชม. ถ้ายังไม่มี คืนรายการเวรทั้งหมด */
+  ensureTwelveHour: () => post<ShiftType[]>('/shift-types/twelve-hour'),
   create: (data: CreateShiftTypePayload) => post<ShiftType>('/shift-types', data),
   update: (id: string, data: Partial<CreateShiftTypePayload>) => patch<ShiftType>(`/shift-types/${id}`, data),
   remove: (id: string) => del(`/shift-types/${id}`),
@@ -504,7 +506,7 @@ export const reportsApi = {
 
 /** FR-AI01 (MVP 2 Sprint 5): Auto-suggest ตารางเวรด้วย AI — รันแบบ Asynchronous Job Queue */
 export const aiJobsApi = {
-  enqueueScheduleSuggest: (data: { wardId: string; month: number; year: number; useForecast?: boolean }) =>
+  enqueueScheduleSuggest: (data: { wardId: string; month: number; year: number; useForecast?: boolean; shiftHours?: number[] }) =>
     post<{ aiJobId: string; status: AiJobStatus; usesForecast: boolean; shiftsWithoutRequirement: string[] }>('/ai-jobs/schedule-suggest', data),
   getStatus: (id: string) => get<AiJob>(`/ai-jobs/${id}`),
   apply: (id: string) => post<Schedule>(`/ai-jobs/${id}/apply`),

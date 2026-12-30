@@ -37,7 +37,18 @@ export const LEAVE_STYLE: CellStyle = { label: 'ลาอื่น', letter: '�
 /** ตัวอักษรของเวรที่เป็น OT ใช้สีเดียวกันทุกประเภทเวร */
 export const OVERTIME_TEXT = '#C00000';
 
-export const styleOfShift = (s: Pick<ShiftType, 'startTime'>) => SHIFT_STYLE[shiftKindOf(s.startTime)];
+export function shiftHours(s: Pick<ShiftType, 'startTime' | 'endTime'>): number {
+  const [start, end] = [s.startTime, s.endTime].map((t) => Number(t.slice(0, 2)) + Number(t.slice(3, 5)) / 60);
+  return end > start ? end - start : end - start + 24;
+}
+export type ShiftSize = 8 | 12;
+export const sizeOfShift = (s: Pick<ShiftType, 'startTime' | 'endTime'>): ShiftSize => (shiftHours(s) >= 12 ? 12 : 8);
+
+/** เวร 12 ชม. ใช้สีเดียวกับเวร 8 ชม. ที่เริ่มเวลาเดียวกัน ตัวอักษรต่อท้ายด้วย 12 */
+export function styleOfShift(s: Pick<ShiftType, 'startTime' | 'endTime'>): CellStyle {
+  const style = SHIFT_STYLE[shiftKindOf(s.startTime)];
+  return sizeOfShift(s) === 12 ? { ...style, letter: `${style.letter}12` } : style;
+}
 export const formatShiftTime = (s: Pick<ShiftType, 'startTime' | 'endTime'>) => `${s.startTime} น. - ${s.endTime} น.`;
 /** เช้า บ่าย ดึก แล้วตามเวลาเริ่มภายในกลุ่ม */
 export const sortShiftTypes = <T extends Pick<ShiftType, 'startTime'>>(types: T[]) =>

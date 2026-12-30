@@ -22,6 +22,7 @@ export const HARD_RULE_KEYS = [
   'MAX_HOURS_PER_WEEK', // parameters: { maxHours: number; mode } นับ OT สัปดาห์จันทร์-อาทิตย์
   'MAX_REGULAR_HOURS_PER_WEEK', // parameters: { maxHours: number; mode } ไม่นับ OT
   'MIN_HOURS_BETWEEN_SHIFTS', // parameters: { minHours: number; mode }
+  'MAX_CONSECUTIVE_LONG_DAYS', // parameters: { maxDays: number; mode } วันที่ทำงานตั้งแต่ 12 ชม.
 ] as const;
 
 export const SOFT_RULE_KEYS = [

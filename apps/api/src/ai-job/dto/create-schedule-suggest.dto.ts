@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 /** FR-AI01: ขอให้ AI เสนอตารางเวรประจำเดือนสำหรับ Ward หนึ่ง (รันแบบ Asynchronous ผ่าน Queue) */
 export class CreateScheduleSuggestDto {
@@ -18,4 +18,11 @@ export class CreateScheduleSuggestDto {
   @IsOptional()
   @IsBoolean()
   useForecast?: boolean;
+
+  /** ความยาวเวรที่ให้ AI ใช้ เลือกได้ทั้งสองแบบ (ค่าเริ่มต้น: 8 ชม.) */
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty({ message: 'กรุณาเลือกตารางเวร 8 หรือ 12 ชั่วโมง' })
+  @IsIn([8, 12], { each: true })
+  shiftHours?: number[];
 }

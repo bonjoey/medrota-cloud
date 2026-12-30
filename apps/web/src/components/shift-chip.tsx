@@ -1,7 +1,7 @@
 import type { ShiftType } from '@/lib/api-client';
 import { OVERTIME_TEXT, styleOfShift } from '@/lib/shift-style';
 
-export function ShiftChip({ shift, overtime = false, children }: { shift: Pick<ShiftType, 'startTime'>; overtime?: boolean; children: React.ReactNode }) {
+export function ShiftChip({ shift, overtime = false, children }: { shift: Pick<ShiftType, 'startTime' | 'endTime'>; overtime?: boolean; children: React.ReactNode }) {
   const s = styleOfShift(shift);
   return (
     <span

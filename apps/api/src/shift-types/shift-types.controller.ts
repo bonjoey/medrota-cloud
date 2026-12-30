@@ -17,6 +17,13 @@ export class ShiftTypesController {
     return this.shiftTypesService.create(dto, actor);
   }
 
+  /** เตรียมเวร 12 ชม. (เช้า/ดึก) ให้พร้อมใช้ เรียกซ้ำได้ */
+  @Roles(Role.SUPER_ADMIN, Role.WARD_ADMIN, Role.HEAD_NURSE)
+  @Post('twelve-hour')
+  ensureTwelveHour(@CurrentUser() actor: CurrentUserPayload) {
+    return this.shiftTypesService.ensureTwelveHour(actor);
+  }
+
   @Get()
   findAll(@CurrentUser() actor: CurrentUserPayload) {
     return this.shiftTypesService.findAll(actor);

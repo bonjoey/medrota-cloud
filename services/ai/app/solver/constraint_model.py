@@ -82,18 +82,45 @@ def follows_directly(night: dict, following: dict, d: date) -> bool:
 # parameters.mode = "BLOCK" บังคับ / อย่างอื่นคือเตือน: ตรวจแล้วแสดงแต่อนุมัติได้ และ AI พยายามเลี่ยง
 HOUR_LIMIT_KEYS = ("MAX_HOURS_PER_DAY", "MAX_HOURS_PER_WEEK", "MAX_REGULAR_HOURS_PER_WEEK")
 REST_KEY = "MIN_HOURS_BETWEEN_SHIFTS"
+LONG_RUN_KEY = "MAX_CONSECUTIVE_LONG_DAYS"  # วันที่ทำงานตั้งแต่ 12 ชม. ติดกันได้ไม่เกินกี่วัน
+LONG_DAY_HOURS = 12
+LIMIT_PARAMETER = {**dict.fromkeys(HOUR_LIMIT_KEYS, "maxHours"), REST_KEY: "minHours", LONG_RUN_KEY: "maxDays"}
 
 
 def work_hour_rules(rules: list) -> list[tuple[str, float, bool]]:
-    """[(rule_key, จำนวนชั่วโมง, บังคับหรือไม่)]"""
+    """[(rule_key, จำนวนชั่วโมงหรือวัน, บังคับหรือไม่)]"""
     found = []
     for r in rules:
-        if r.rule_type.value != "HARD" or r.rule_key not in (*HOUR_LIMIT_KEYS, REST_KEY):
+        if r.rule_type.value != "HARD" or r.rule_key not in LIMIT_PARAMETER:
             continue
-        hours = r.parameters.get("minHours" if r.rule_key == REST_KEY else "maxHours")
+        hours = r.parameters.get(LIMIT_PARAMETER[r.rule_key])
         if hours:
             found.append((r.rule_key, float(hours), r.parameters.get("mode") == "BLOCK"))
     return found
+
+
+def coverage_segments(shift_by_code: dict[str, dict], target: str) -> list[set[str]]:
+    """แบ่งเวร target เป็นช่วงเวลา แต่ละช่วงบอกว่าเวรไหนมีคนอยู่ครบช่วงนั้น
+    เช่น เวรบ่าย 16-24 เมื่อมีเวร 12 ชม.: ช่วง 16-20 คือ {บ่าย, เช้า 12 ชม.} ช่วง 20-24 คือ {บ่าย, ดึก 12 ชม.}
+    จำนวนคนของเวร = ช่วงที่มีคนน้อยที่สุด ถ้าใช้เวร 8 ชม. ที่ไม่ทับกันจะเท่ากับการนับตามรหัสเวรเดิม"""
+    anchor = date(2000, 1, 1)
+    windows = {sc: w for sc, meta in shift_by_code.items() if (w := shift_window(meta, anchor))}
+    if target not in windows:
+        return [{target}]
+    start, end = windows[target]
+    edges = sorted({start, end, *(t for w in windows.values() for t in w if start < t < end)})
+    segments: list[set[str]] = []
+    for a, b in pairwise(edges):
+        codes = {sc for sc, (s, e) in windows.items() if s <= a and b <= e}
+        if codes not in segments:
+            segments.append(codes)
+    return segments
+
+
+def night_group(shift_by_code: dict[str, dict], code: str) -> set[str]:
+    """กฎเวรดึกติดกันนับเวรดึกทุกแบบ (8 และ 12 ชม.) ต่อเนื่องกัน"""
+    nights = {sc for sc, meta in shift_by_code.items() if meta.get("crossesMidnight")}
+    return nights if code in nights else {code}
 
 
 def week_start(d: date) -> date:
@@ -130,7 +157,9 @@ class HardConstraintBuilder:
         self.days = self._month_days(request.year, request.month)
         self.users = [s.user_id for s in request.staff]
         self.user_level = {s.user_id: s.position_level for s in request.staff}
-        self.shift_codes = [s["code"] for s in request.shift_types]
+        # เวรที่ตรึงไว้ต้องมีตัวแปรเสมอ แม้ไม่ได้เลือกให้ AI ใช้
+        usable = {*request.allowed_shift_codes, *(a.shift_type_code for a in request.fixed_assignments)} if request.allowed_shift_codes else None
+        self.shift_codes = [s["code"] for s in request.shift_types if usable is None or s["code"] in usable]
         self.shift_by_code = {s["code"]: s for s in request.shift_types}
 
         # x[(user, day, shift)] = 1 ถ้ามอบหมายเวรนั้น
@@ -295,15 +324,27 @@ class HardConstraintBuilder:
                 continue
             shift_code = rule.parameters.get("shiftCode")
             min_count = rule.parameters.get("min", 0)
+            segments = self._segments(shift_code)
+            if not segments:
+                continue
             for d in self.days:
-                users_on_shift = [self.x[(u, d, shift_code)] for u in self.users if (u, d, shift_code) in self.x]
-                if not users_on_shift:
-                    continue
                 lit = self._assume(
                     "MIN_STAFF_PER_SHIFT",
                     f"เวร {shift_code} วันที่ {d.isoformat()} ต้องมีบุคลากรอย่างน้อย {min_count} คน",
                 )
-                self.model.Add(sum(users_on_shift) >= min_count).OnlyEnforceIf(lit)
+                for codes in segments:
+                    self.model.Add(sum(self.x[(u, d, sc)] for u in self.users for sc in codes) >= min_count).OnlyEnforceIf(lit)
+
+    def _segments(self, shift_code: str) -> list[list[str]]:
+        """ช่วงเวลาของเวรนี้ เหลือเฉพาะเวรที่ใช้จัดได้ (ว่าง = ไม่มีเวรใดครอบช่วงเวลานี้เลย)"""
+        if shift_code not in self.shift_by_code:
+            return []
+        found: list[list[str]] = []
+        for segment in coverage_segments(self.shift_by_code, shift_code):
+            codes = [sc for sc in self.shift_codes if sc in segment]
+            if codes not in found:
+                found.append(codes)
+        return found if any(found) else []
 
     def add_forecast_demand(self) -> None:
         """Hard (FR-AI02 ขั้นที่ 4): กำลังคนที่คาดการณ์แยกระดับ — ระดับสูงกว่าทำแทนได้ (RN แทน PN/NA, PN แทน NA)"""
@@ -311,18 +352,21 @@ class HardConstraintBuilder:
             d, sc = need.date, need.shift_type_code
             if sc not in self.shift_by_code or d not in self.days or not self._in_resolve_window(d):
                 continue
-            on = {lv: [self.x[(u, d, sc)] for u in self.users if self.user_level[u] == lv] for lv in ("RN", "PN", "NA")}
-            for people, count, label in (
-                (on["RN"], need.rn, "RN"),
-                (on["RN"] + on["PN"], need.rn + need.pn, "RN+PN"),
-                (on["RN"] + on["PN"] + on["NA"], need.rn + need.pn + need.na, "รวมทุกระดับ"),
+            # หาคนแทนผู้ลาต้องได้เวรเดียวกันเป๊ะ ไม่นับเวรอื่นที่เวลาทับกัน
+            segments = [[sc]] if self.request.keep_assigned_in_window else self._segments(sc)
+            for levels, count, label in (
+                (("RN",), need.rn, "RN"),
+                (("RN", "PN"), need.rn + need.pn, "RN+PN"),
+                (("RN", "PN", "NA"), need.rn + need.pn + need.na, "รวมทุกระดับ"),
             ):
                 if count <= 0:
                     continue
                 lit = self._assume(
                     "FORECAST_DEMAND", f"เวร {sc} วันที่ {d.isoformat()} คาดว่าต้องใช้ {label} อย่างน้อย {count} คน"
                 )
-                self.model.Add(sum(people) >= count).OnlyEnforceIf(lit)
+                people = [u for u in self.users if self.user_level[u] in levels]
+                for codes in segments:
+                    self.model.Add(sum(self.x[(u, d, c)] for u in people for c in codes) >= count).OnlyEnforceIf(lit)
 
     def add_max_monthly_hours(self) -> None:
         """Hard (FR-A05): ชั่วโมงสูงสุดต่อเดือนที่ตั้งไว้ระดับโรงพยาบาล"""
@@ -343,12 +387,13 @@ class HardConstraintBuilder:
                 continue
             max_days = rule.parameters.get("maxConsecutiveDays", 3)
             shift_code = rule.parameters.get("shiftCode", "NIGHT")
+            codes = night_group(self.shift_by_code, shift_code) & set(self.shift_codes)
+            if not codes:
+                continue
             for u in self.users:
                 for i in range(len(self.days) - max_days):
                     window = self.days[i : i + max_days + 1]
-                    vars_in_window = [self.x[(u, d, shift_code)] for d in window if (u, d, shift_code) in self.x]
-                    if len(vars_in_window) <= max_days:
-                        continue
+                    vars_in_window = [self.x[(u, d, sc)] for d in window for sc in sorted(codes)]
                     lit = self._assume(
                         "MAX_CONSECUTIVE_NIGHT_SHIFTS",
                         f"{u} ต้องไม่ขึ้นเวร {shift_code} ติดต่อกันเกิน {max_days} วัน "
@@ -398,7 +443,7 @@ class HardConstraintBuilder:
                     night, following, on = (outer, meta, a.date) if step == -1 else (meta, outer, day)
                     if not night.get("crossesMidnight") or following.get("crossesMidnight"):
                         continue
-                    if self._pinned(a.user_id, day, sc) or not follows_directly(night, following, on):
+                    if sc not in self.shift_codes or self._pinned(a.user_id, day, sc) or not follows_directly(night, following, on):
                         continue
                     lit = self._assume("MIN_REST_HOURS", f"{a.user_id} ต้องไม่ขึ้นเวรเช้าต่อจากเวรดึกข้ามเดือน (วันที่ {day.isoformat()})")
                     self.model.Add(self.x[(a.user_id, day, sc)] == 0).OnlyEnforceIf(lit)
@@ -419,6 +464,9 @@ class HardConstraintBuilder:
         for key, limit, block in active:
             if key == REST_KEY:
                 self._add_rest_hours(limit, block, adjacent)
+                continue
+            if key == LONG_RUN_KEY:
+                self._add_long_runs(int(limit), block, hours, adjacent)
                 continue
             per_day = key == "MAX_HOURS_PER_DAY"
             regular_only = key == "MAX_REGULAR_HOURS_PER_WEEK"
@@ -453,6 +501,29 @@ class HardConstraintBuilder:
                         over = self.model.NewIntVar(0, int(most), f"over_{key}_{u}_{start}")
                         self.model.Add(over * 60 >= total - allowed)
                         self.warning_terms.append((over, 2))
+
+    def _add_long_runs(self, max_days: int, block: bool, hours: dict[str, float], adjacent: dict[str, list]) -> None:
+        long_codes = [sc for sc in self.shift_codes if hours[sc] >= LONG_DAY_HOURS]
+        if not long_codes:
+            return
+        for u in self.users:
+            outside = {a.date for a in adjacent[u] if hours[a.shift_type_code] >= LONG_DAY_HOURS}
+            for i in range(-max_days, len(self.days)):
+                window = [self.days[0] + timedelta(days=i + k) for k in range(max_days + 1)]
+                inside = [d for d in window if self.days[0] <= d <= self.days[-1]]
+                before = sum(d in outside for d in window)
+                fixed = before + sum(self._pinned(u, d, sc) for d in inside for sc in long_codes)
+                if before + len(inside) <= max_days:
+                    continue
+                allowed = max(max_days, fixed)
+                total = before + sum(self.x[(u, d, sc)] for d in inside for sc in long_codes)
+                if block:
+                    lit = self._assume(LONG_RUN_KEY, f"{u} ทำงานวันละ {LONG_DAY_HOURS} ชั่วโมงติดกันได้ไม่เกิน {max_days} วัน (ช่วง {window[0].isoformat()}–{window[-1].isoformat()})")
+                    self.model.Add(total <= allowed).OnlyEnforceIf(lit)
+                else:
+                    over = self.model.NewBoolVar(f"long_{u}_{window[0]}")
+                    self.model.Add(total <= allowed + over)
+                    self.warning_terms.append((over, 10))
 
     def _add_rest_hours(self, minimum: float, block: bool, adjacent: dict[str, list]) -> None:
         base = self.days[0]
@@ -567,7 +638,7 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
     terms = []  # list[(LinearExpr, int weight)]
     # เพดานจำนวนเวรต่อคน เผื่อวันที่ถูกตรึงไว้หลายเวร
     extra = max((sum(builder.max_shifts_on(u, d) - 1 for d in builder.days) for u in builder.users), default=0)
-    night_codes = [sc for sc, meta in builder.shift_by_code.items() if meta.get("crossesMidnight")]
+    night_codes = [sc for sc in builder.shift_codes if builder.shift_by_code[sc].get("crossesMidnight")]
     public_holidays = set(request.holidays)
     holiday_days = [d for d in builder.days if d.weekday() >= 5 or d in public_holidays]
 
@@ -609,15 +680,22 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
     staffed = {
         r.parameters.get("shiftCode") for r in request.rules if r.rule_type.value == "HARD" and r.rule_key == "MIN_STAFF_PER_SHIFT"
     }
-    if request.required_fte or staffed >= set(builder.shift_codes):
+    # เวร 12 ชม. ไม่ต้องมีกฎของตัวเอง ถ้าเวลาของมันอยู่ในเวรที่มีกฎแล้ว
+    covered = {sc for code in staffed if code in builder.shift_by_code for seg in coverage_segments(builder.shift_by_code, code) for sc in seg}
+    if request.required_fte or covered >= set(builder.shift_codes):
         # เมื่อรู้กำลังคนที่ต้องใช้แล้ว ไม่จัดคนเกินจำเป็น และกระจายจำนวนเวรให้ใกล้กัน
         # (ไม่รวมผู้ที่กำลังได้รับการผ่อนเวร ไม่เช่นนั้นสองเงื่อนไขจะหักล้างกัน)
         relieved = {u for u, v in request.fatigue_scores.items() if v >= FATIGUE_RELIEF_SCORE}
-        totals = {u: sum(builder.x[(u, d, sc)] for d in builder.days for sc in builder.shift_codes) for u in builder.users}
+        # จัดเวรสั้นและยาวปนกันต้องเทียบเป็นชั่วโมง (หน่วยละ 4 ชม.) ถ้ายาวเท่ากันหมดนับเป็นเวร
+        lengths = {sc: shift_hours(builder.shift_by_code[sc]) for sc in builder.shift_codes if builder.shift_by_code[sc].get("startTime")}
+        mixed = len(set(lengths.values())) > 1
+        unit = {sc: max(1, round(lengths[sc] / 4)) if mixed and sc in lengths else 1 for sc in builder.shift_codes}
+        largest = max(unit.values())
+        totals = {u: sum(builder.x[(u, d, sc)] * unit[sc] for d in builder.days for sc in builder.shift_codes) for u in builder.users}
         balanced = [t for u, t in totals.items() if u not in relieved]
         terms.append((sum(totals.values()), 1))
         if len(balanced) > 1:
-            terms.append((_add_spread_var(model, balanced, len(builder.days) + extra, "workload"), 5))
+            terms.append((_add_spread_var(model, balanced, (len(builder.days) + extra) * largest, "workload"), 5))
 
     if terms:
         model.Minimize(sum(expr * w for expr, w in terms))
@@ -994,13 +1072,21 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
         if rule.rule_key == "MIN_STAFF_PER_SHIFT":
             shift_code = rule.parameters.get("shiftCode")
             min_count = rule.parameters.get("min", 0)
+            segments = coverage_segments(shift_by_code, shift_code)
             d = date(request.year, request.month, 1)
             while d.month == request.month:
-                items = [i for i in by_date_shift.get((d, shift_code), []) if i.user_id not in request.support_user_ids]
+                # นับช่วงเวลาที่มีคนน้อยที่สุดของเวรนี้
+                items = min(
+                    (
+                        [i for sc in sorted(codes) for i in by_date_shift.get((d, sc), []) if i.user_id not in request.support_user_ids]
+                        for codes in segments
+                    ),
+                    key=len,
+                )
                 if len(items) < min_count:
                     locations = [
                         ConflictLocation(
-                            assignment_id=i.assignment_id, user_id=i.user_id, date=d, shift_type_code=shift_code
+                            assignment_id=i.assignment_id, user_id=i.user_id, date=d, shift_type_code=i.shift_type_code
                         )
                         for i in items
                     ] or [ConflictLocation(user_id="-", date=d, shift_type_code=shift_code)]
@@ -1019,10 +1105,11 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
         elif rule.rule_key == "MAX_CONSECUTIVE_NIGHT_SHIFTS":
             max_days = rule.parameters.get("maxConsecutiveDays", 3)
             shift_code = rule.parameters.get("shiftCode", "NIGHT")
+            night_codes_counted = night_group(shift_by_code, shift_code)
             for uid, items in by_user.items():
                 run: list[ConflictCheckAssignment] = []
                 for a in items:
-                    if a.shift_type_code != shift_code:
+                    if a.shift_type_code not in night_codes_counted:
                         continue
                     if run and (a.date - run[-1].date).days == 1:
                         run.append(a)
@@ -1152,6 +1239,22 @@ def _work_hour_findings(
                         f"{uid} พักระหว่าง เวร {a.shift_type_code} วันที่ {a.date.isoformat()} กับ เวร {b.shift_type_code} "
                         f"วันที่ {b.date.isoformat()} เพียง {rest:g} ชม. ต่ำกว่าเกณฑ์ {limit:g} ชม.",
                         [a, b],
+                    )
+            continue
+        if key == LONG_RUN_KEY:
+            by_day: dict[date, list[ConflictCheckAssignment]] = defaultdict(list)
+            for _s, _e, a in row:
+                by_day[a.date].append(a)
+            run: list[date] = []
+            long_days = [d for d, items in sorted(by_day.items()) if sum(shift_hours(shift_by_code[i.shift_type_code]) for i in items) >= LONG_DAY_HOURS]
+            for i, d in enumerate(long_days):
+                run = [*run, d] if run and (d - run[-1]).days == 1 else [d]
+                last = i + 1 == len(long_days) or (long_days[i + 1] - d).days != 1
+                if last and len(run) > limit:
+                    add(
+                        f"{uid} ทำงานตั้งแต่ {LONG_DAY_HOURS} ชม. ต่อวันติดกัน {len(run)} วัน เกินเกณฑ์ {limit:g} วัน "
+                        f"(ช่วง {run[0].isoformat()}–{run[-1].isoformat()})",
+                        [a for day in run for a in by_day[day]],
                     )
             continue
         groups: dict[date, list[ConflictCheckAssignment]] = defaultdict(list)

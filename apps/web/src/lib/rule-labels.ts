@@ -12,6 +12,7 @@ export const RULE_LABELS: Record<string, string> = {
   MAX_HOURS_PER_WEEK: 'ชั่วโมงทำงานรวมต่อสัปดาห์ (นับ OT)',
   MAX_REGULAR_HOURS_PER_WEEK: 'ชั่วโมงเวรปกติต่อสัปดาห์ (ไม่นับ OT)',
   MIN_HOURS_BETWEEN_SHIFTS: 'เวลาพักระหว่างเวร',
+  MAX_CONSECUTIVE_LONG_DAYS: 'วันที่ทำงาน 12 ชม. ติดกัน',
   // เงื่อนไขที่ระบบบังคับเองเสมอ พบได้ในคำอธิบายของ AI
   NO_DOUBLE_BOOKING: 'เวลาเวรทับกัน',
   MAX_HOURS_PER_MONTH: 'ชั่วโมงสูงสุดต่อเดือน',
@@ -20,15 +21,18 @@ export const RULE_LABELS: Record<string, string> = {
 };
 
 /** เกณฑ์ตามประกาศสภาการพยาบาล เรื่อง ชั่วโมงการทำงานของพยาบาลเพื่อความปลอดภัย พ.ศ. 2569 */
-export const WORK_HOUR_RULES: Record<string, { hours: number; max: number; atLeast?: boolean }> = {
-  MAX_HOURS_PER_DAY: { hours: 12, max: 24 },
-  MAX_HOURS_PER_WEEK: { hours: 52, max: 168 },
-  MAX_REGULAR_HOURS_PER_WEEK: { hours: 48, max: 168 },
-  MIN_HOURS_BETWEEN_SHIFTS: { hours: 11, max: 24, atLeast: true },
+export const WORK_HOUR_RULES: Record<string, { hours: number; max: number; parameter: 'maxHours' | 'minHours' | 'maxDays'; unit: 'ชั่วโมง' | 'วัน' }> = {
+  MAX_HOURS_PER_DAY: { hours: 12, max: 24, parameter: 'maxHours', unit: 'ชั่วโมง' },
+  MAX_HOURS_PER_WEEK: { hours: 52, max: 168, parameter: 'maxHours', unit: 'ชั่วโมง' },
+  MAX_REGULAR_HOURS_PER_WEEK: { hours: 48, max: 168, parameter: 'maxHours', unit: 'ชั่วโมง' },
+  MIN_HOURS_BETWEEN_SHIFTS: { hours: 11, max: 24, parameter: 'minHours', unit: 'ชั่วโมง' },
+  MAX_CONSECUTIVE_LONG_DAYS: { hours: 3, max: 31, parameter: 'maxDays', unit: 'วัน' },
 };
 export type RuleMode = 'WARN' | 'BLOCK';
 export const workHourParameters = (ruleKey: string, hours: number, mode: RuleMode) => ({
-  [WORK_HOUR_RULES[ruleKey].atLeast ? 'minHours' : 'maxHours']: hours,
+  [WORK_HOUR_RULES[ruleKey].parameter]: hours,
   mode,
 });
-export const hoursOf = (parameters: Record<string, unknown>) => Number(parameters.minHours ?? parameters.maxHours);
+export const hoursOf = (parameters: Record<string, unknown>) => Number(parameters.minHours ?? parameters.maxHours ?? parameters.maxDays);
+/** "ไม่เกิน" หรือ "อย่างน้อย" */
+export const boundOf = (ruleKey: string) => (WORK_HOUR_RULES[ruleKey].parameter === 'minHours' ? 'อย่างน้อย' : 'ไม่เกิน');

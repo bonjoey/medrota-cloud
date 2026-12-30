@@ -11,6 +11,7 @@ import {
   type ShiftType,
   type StaffingStandardPayload,
 } from '@/lib/api-client';
+import { sizeOfShift } from '@/lib/shift-style';
 import { useAuth } from '@/lib/auth-context';
 import { canManagePayroll, canReviewOvertime } from '@/lib/roles';
 import { THAI_MONTHS, formatDay } from '@/lib/overtime-format';
@@ -326,7 +327,10 @@ function StandardModal({ ward, onClose, onSaved }: { ward: ForecastWard; onClose
   useEffect(() => {
     shiftTypesApi
       .list()
-      .then((list) => {
+      .then((all) => {
+        // เกณฑ์ตั้งต่อเวร 8 ชม. ส่วนเวร 12 ชม. นับจากช่วงเวลาที่ครอบคลุม
+        const short = all.filter((s) => sizeOfShift(s) === 8);
+        const list = short.length > 0 ? short : all;
         setShifts(list);
         setForm((f) => ({
           ...f,

@@ -24,7 +24,7 @@ import {
   type ShiftType,
   type UserRecord,
 } from '@/lib/api-client';
-import { sortShiftTypes } from '@/lib/shift-style';
+import { sizeOfShift, sortShiftTypes, type ShiftSize } from '@/lib/shift-style';
 import { Alert, Badge, Button, Card, Modal, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
@@ -94,6 +94,8 @@ export default function ScheduleDetailPage() {
   const [explainCell, setExplainCell] = useState<AssignmentExplanation | null>(null);
   const [applyingAiJob, setApplyingAiJob] = useState(false);
   const [useForecast, setUseForecast] = useState(true);
+  /** ความยาวเวรที่ใช้กับตารางนี้ ทั้งตอนกำหนดเวรเองและตอนให้ AI จัด */
+  const [shiftSizes, setShiftSizes] = useState<ShiftSize[]>([8]);
   const [forecastUsed, setForecastUsed] = useState(false);
   const [unstaffedShifts, setUnstaffedShifts] = useState<string[]>([]);
 
@@ -105,6 +107,8 @@ export default function ScheduleDetailPage() {
       setSchedule(s);
       setStaff(u.filter((x) => x.primaryWardId === s.wardId && x.status === 'ACTIVE'));
       setShiftTypes(sortShiftTypes(st));
+      const used = [...new Set(s.assignments.map((a) => sizeOfShift(a.shiftType)))].sort((a, b) => a - b);
+      if (used.length > 0) setShiftSizes(used);
       // ข้อมูลประกอบ: ถ้าโหลดไม่ได้ ตารางหลักต้องยังใช้ได้
       schedulesApi.list({ wardId: s.wardId }).then(setSiblings).catch(() => undefined);
       leavesApi.list({ status: 'APPROVED' }).then(setLeaves).catch(() => undefined);
@@ -268,6 +272,21 @@ export default function ScheduleDetailPage() {
     }
   }
 
+  async function toggleSize(size: ShiftSize) {
+    const next = shiftSizes.includes(size) ? shiftSizes.filter((x) => x !== size) : [...shiftSizes, size].sort((a, b) => a - b);
+    if (next.length === 0) return; // ต้องเหลืออย่างน้อยหนึ่งแบบ
+    setActionError(null);
+    setShiftSizes(next);
+    setShiftFilter('');
+    if (size === 8 || shiftTypes.some((s) => sizeOfShift(s) === 12)) return;
+    try {
+      setShiftTypes(sortShiftTypes(await shiftTypesApi.ensureTwelveHour()));
+    } catch (err) {
+      setShiftSizes(shiftSizes);
+      setActionError(err instanceof ApiError ? err.message : 'เตรียมเวร 12 ชั่วโมงไม่สำเร็จ');
+    }
+  }
+
   async function startAutoSuggest() {
     setAiJobError(null);
     setExplainCell(null);
@@ -277,6 +296,7 @@ export default function ScheduleDetailPage() {
         month: schedule!.month,
         year: schedule!.year,
         useForecast,
+        shiftHours: shiftSizes,
       });
       setForecastUsed(usesForecast);
       setUnstaffedShifts(shiftsWithoutRequirement);
@@ -354,6 +374,10 @@ export default function ScheduleDetailPage() {
     }
   }
 
+  // เวรที่มีในตารางอยู่แล้วต้องเห็นเสมอ แม้ไม่ได้เลือกความยาวนั้น
+  const usedShiftIds = new Set(schedule.assignments.map((a) => a.shiftTypeId));
+  const visibleShifts = shiftTypes.filter((s) => shiftSizes.includes(sizeOfShift(s)) || usedShiftIds.has(s.id));
+
   const today = todayKey();
   const [todayYear, todayMonth] = today.split('-').map(Number);
   const isCurrentMonth = schedule.year === todayYear && schedule.month === todayMonth;
@@ -391,7 +415,7 @@ export default function ScheduleDetailPage() {
         onToday={goToday}
         onPrev={goPrev}
         onNext={goNext}
-        shiftTypes={shiftTypes}
+        shiftTypes={visibleShifts}
         shiftFilter={shiftFilter}
         onShiftFilter={setShiftFilter}
       />
@@ -432,6 +456,22 @@ export default function ScheduleDetailPage() {
         <Button variant="secondary" onClick={handleCheckConflicts} disabled={checking}>
           {checking ? 'กำลังตรวจสอบ...' : 'ตรวจกฎการจัดเวร'}
         </Button>
+        {editable && (
+          <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
+            <legend className="sr-only">ความยาวเวร</legend>
+            {([8, 12] as const).map((size) => (
+              <label key={size} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={shiftSizes.includes(size)}
+                  disabled={shiftSizes.length === 1 && shiftSizes[0] === size}
+                  onChange={() => toggleSize(size)}
+                />
+                ตารางเวร {size} ชั่วโมง
+              </label>
+            ))}
+          </fieldset>
+        )}
         {editable && (
           <Button
             variant="secondary"
@@ -700,7 +740,7 @@ export default function ScheduleDetailPage() {
         }}
       />
       <div className="sticky bottom-0 z-20 mt-3 bg-white py-3">
-        <ShiftLegend shiftTypes={shiftTypes} draggable={editable} />
+        <ShiftLegend shiftTypes={visibleShifts} draggable={editable} />
         {editable && <p className="mt-2 text-sm text-ink-muted">กดช่องในตารางเพื่อกำหนดเวร หรือลากป้ายเวรด้านบนไปวาง</p>}
       </div>
 
@@ -724,7 +764,7 @@ export default function ScheduleDetailPage() {
                   ? { ids: new Set(schedule.assignments.filter((a) => a.overtimeClaimed).map((a) => a.id)), onToggle: toggleClaim }
                   : undefined
               }
-              onAdd={editable && openShifts.length < shiftTypes.length ? () => setOpenCell({ ...openCell, mode: 'add' }) : undefined}
+              onAdd={editable && openShifts.length < visibleShifts.length ? () => setOpenCell({ ...openCell, mode: 'add' }) : undefined}
               onDelete={
                 editable
                   ? async (assignmentId) => {
@@ -748,7 +788,7 @@ export default function ScheduleDetailPage() {
               current={editing?.shift}
               currentOvertime={editing?.overtime}
               taken={openCell.mode === 'add' ? openShifts.map((s) => s.shift.id) : undefined}
-              shiftTypes={shiftTypes}
+              shiftTypes={visibleShifts}
               occupied={new Set(schedule.assignments.filter((a) => a.userId === openCell.person.id).map((a) => a.date.slice(0, 10)))}
               onSave={(dates, shiftTypeId, isOvertime) =>
                 saveDays(openCell.person.id, dates, shiftTypeId, {
@@ -774,7 +814,7 @@ export default function ScheduleDetailPage() {
               <th className="px-4 py-2">ชั่วโมงรวม</th>
               <th className="px-4 py-2">เวร OT</th>
               <th className="px-4 py-2">ลาพักร้อน (วัน)</th>
-              {shiftTypes.map((s) => (
+              {visibleShifts.map((s) => (
                 <th key={s.id} className="px-4 py-2">
                   {s.name}
                 </th>
@@ -791,7 +831,7 @@ export default function ScheduleDetailPage() {
                 <td className="px-4 py-2">{row.totalHours.toFixed(1)}</td>
                 <td className="px-4 py-2">{row.overtimeShifts}</td>
                 <td className="px-4 py-2">{row.vacationDays}</td>
-                {shiftTypes.map((s) => (
+                {visibleShifts.map((s) => (
                   <td key={s.id} className="px-4 py-2">
                     {row.byShiftTypeCode[s.code] ?? 0}
                   </td>

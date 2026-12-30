@@ -1,4 +1,5 @@
 import { isNursing, NursingLevel } from '../common/utils/position-level.util';
+import { isLongShift, shiftsOfSize, slotsOf } from '../common/utils/shift-coverage.util';
 import { fetchAdjacentAssignments } from '../schedules/adjacent-assignments';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PositionLevel } from '@prisma/client';
@@ -67,7 +68,10 @@ export class AiJobService {
 
   async enqueueScheduleSuggest(dto: CreateScheduleSuggestDto, actor: CurrentUserPayload) {
     assertWardScope(dto.wardId, actor);
-    const payload = await this.buildSuggestPayload(dto.wardId, dto.month, dto.year, actor, dto.useForecast ?? true);
+    const payload = await this.buildSuggestPayload(dto.wardId, dto.month, dto.year, actor, dto.useForecast ?? true, dto.shiftHours);
+    if (payload.allowed_shift_codes.length === 0) {
+      throw new BadRequestException('ยังไม่มีประเภทเวรตามความยาวที่เลือก กรุณาเพิ่มที่หน้าประเภทเวร');
+    }
 
     const aiJob = await this.prisma.aiJob.create({
       data: {
@@ -116,7 +120,11 @@ export class AiJobService {
         .map((r) => String(r.parameters.shiftCode)),
     ]);
     const shiftTypes = await this.prisma.shiftType.findMany({ where: { hospitalId }, orderBy: { startTime: 'asc' } });
-    return shiftTypes.filter((s) => !required.has(s.code)).map((s) => s.name);
+    // เวร 12 ชม. ใช้กฎขั้นต่ำของเวร 8 ชม. ที่เวลาตรงกันได้ จึงดูเป็นช่วงเวลา
+    const covered = new Set(shiftTypes.filter((s) => required.has(s.code)).flatMap(slotsOf));
+    return shiftTypes
+      .filter((s) => payload.allowed_shift_codes.includes(s.code) && slotsOf(s).some((slot) => !covered.has(slot)))
+      .map((s) => s.name);
   }
 
   /** คะแนนรายบุคคลส่งให้ Solver เท่านั้น ไม่เก็บใน AiJob เพราะผู้ดูแลระบบเปิดดู AiJob ได้ */
@@ -177,6 +185,11 @@ export class AiJobService {
 
     const payload = {
       ...basePayload,
+      // จัดใหม่บางช่วงต้องใช้เวรแบบเดียวกับตารางเดิม ไม่เปลี่ยนจาก 8 เป็น 12 ชม. เอง
+      allowed_shift_codes: shiftsOfSize(
+        basePayload.shift_types,
+        existingAssignments.length > 0 ? existingAssignments.map((a) => (isLongShift(a.shiftType) ? 12 : 8)) : [8],
+      ).map((s) => s.code),
       fixed_assignments: fixedAssignments,
       resolve_window: { start_date: dto.startDate, end_date: dto.endDate },
       ...(replaceOnly
@@ -509,6 +522,7 @@ export class AiJobService {
     year: number,
     actor: CurrentUserPayload,
     useForecast = false,
+    shiftHours: number[] = [8],
   ) {
     const ward = await this.prisma.ward.findFirst({ where: { id: wardId, hospitalId: actor.hospitalId } });
     if (!ward) throw new NotFoundException('ไม่พบหอผู้ป่วยที่ระบุ');
@@ -553,6 +567,7 @@ export class AiJobService {
         crossesMidnight: s.crossesMidnight,
         compensationRate: Number(s.compensationRate),
       })),
+      allowed_shift_codes: shiftsOfSize(shiftTypes, shiftHours).map((s) => s.code),
       rules: dedupedRules.map((r) => ({
         rule_key: r.ruleKey,
         rule_type: r.ruleType,

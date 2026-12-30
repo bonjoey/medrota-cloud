@@ -4,6 +4,8 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { CreateShiftTypeDto } from './dto/create-shift-type.dto';
 import { UpdateShiftTypeDto } from './dto/update-shift-type.dto';
 import { computeShiftHours } from '../common/utils/shift-time.util';
+import { isLongShift } from '../common/utils/shift-coverage.util';
+import { shiftKindOf } from '../common/utils/shift-kind.util';
 
 interface ActorContext {
   userId: string;
@@ -55,6 +57,36 @@ export class ShiftTypesService {
     });
 
     return shiftType;
+  }
+
+  /** โรงพยาบาลที่ยังไม่มีเวร 12 ชม. ได้คู่เช้า/ดึกที่เริ่มพร้อมเวรเช้าเดิม เช่น 08:00-20:00 และ 20:00-08:00 */
+  async ensureTwelveHour(actor: ActorContext) {
+    const types = await this.findAll(actor);
+    if (types.some(isLongShift)) return types;
+    const morning = types.find((t) => shiftKindOf(t.startTime) === 'MORNING');
+    const night = types.find((t) => shiftKindOf(t.startTime) === 'NIGHT');
+    const start = morning?.startTime ?? '08:00';
+    const end = `${String((Number(start.slice(0, 2)) + 12) % 24).padStart(2, '0')}${start.slice(2)}`;
+    const wanted = [
+      { code: 'DAY12', name: 'เวรเช้า 12 ชม.', startTime: start, endTime: end, crossesMidnight: false, compensationRate: morning?.compensationRate ?? 1 },
+      { code: 'NIGHT12', name: 'เวรดึก 12 ชม.', startTime: end, endTime: start, crossesMidnight: true, compensationRate: night?.compensationRate ?? 1 },
+    ];
+    const { count } = await this.prisma.shiftType.createMany({
+      data: wanted.map((w) => ({ ...w, hospitalId: actor.hospitalId })),
+      skipDuplicates: true,
+    });
+    if (count > 0) {
+      await this.auditLog.record({
+        hospitalId: actor.hospitalId,
+        actorId: actor.userId,
+        actorRole: actor.role,
+        action: 'CREATE',
+        entityType: 'ShiftType',
+        entityId: 'DAY12,NIGHT12',
+        afterJson: wanted,
+      });
+    }
+    return this.findAll(actor);
   }
 
   findAll(actor: ActorContext) {

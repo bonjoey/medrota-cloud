@@ -1762,17 +1762,17 @@ def _(t):
 
 @test(76, S)
 def _(t):
-    """เกณฑ์ชั่วโมงทำงาน 4 ข้อ: เพิ่มแบบเตือนแล้วยังอนุมัติได้ ตั้งเป็นบังคับแล้วอนุมัติไม่ได้"""
+    """เกณฑ์ชั่วโมงทำงาน 5 ข้อ: เพิ่มแบบเตือนแล้วยังอนุมัติได้ ตั้งเป็นบังคับแล้วอนุมัติไม่ได้"""
     g = t.open('/scheduling-rules')
     rows = g.locator('tbody tr')
     rows.first.wait_for()
-    btn(g, 'เพิ่มเกณฑ์นี้ 4 ข้อ').click()
+    btn(g, 'เพิ่มเกณฑ์นี้ 5 ข้อ').click()
     warn = rows.filter(has_text='เตือน')
-    expect(warn).to_have_count(4)
+    expect(warn).to_have_count(5)
     expect(btn(g, re.compile('^เพิ่มเกณฑ์นี้'))).to_have_count(0)
     t.shot()
     text = ' / '.join(warn.all_inner_texts())
-    assert all(x in text for x in ('ไม่เกิน 12 ชม.', 'ไม่เกิน 52 ชม.', 'ไม่เกิน 48 ชม.', 'อย่างน้อย 11 ชม.')), text
+    assert all(x in text for x in ('ไม่เกิน 12 ชม.', 'ไม่เกิน 52 ชม.', 'ไม่เกิน 48 ชม.', 'อย่างน้อย 11 ชม.', 'ไม่เกิน 3 วัน')), text
 
     g = open_schedule(t, MED1)
     before = check_rules(g)
@@ -1799,12 +1799,57 @@ def _(t):
     after = check_rules(g)
     assert len(after) > len(before) and any('ต่ำกว่าเกณฑ์ 11 ชม.' in x for x in after), after[:3]
     t.open('/scheduling-rules')
-    for name in ('ชั่วโมงทำงานรวมต่อวัน', 'ชั่วโมงทำงานรวมต่อสัปดาห์', 'ชั่วโมงเวรปกติต่อสัปดาห์', 'เวลาพักระหว่างเวร'):
+    for name in ('ชั่วโมงทำงานรวมต่อวัน', 'ชั่วโมงทำงานรวมต่อสัปดาห์', 'ชั่วโมงเวรปกติต่อสัปดาห์', 'เวลาพักระหว่างเวร', 'วันที่ทำงาน 12 ชม. ติดกัน'):
         row = rows.filter(has_text=name)
         g.once('dialog', lambda d: d.accept())
         btn(row, 'ลบ').click()
         expect(row).to_have_count(0)
     return 'เตือน: ' + ' / '.join(lines) + f' | ตั้งบังคับ: ข้อขัดแย้งเพิ่มจาก {len(before)} เป็น {len(after)}'
+
+
+@test(77, A)
+def _(t):
+    """เลือกตารางเวร 8 หรือ 12 ชั่วโมง ค่าเริ่มต้น 8 และ AI จัดตามที่เลือก"""
+    g = t.open('/schedules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    rows.filter(has_text='ร่าง').first.get_by_role('link').click()
+    g.wait_for_url('**/schedules/*')
+    eight, twelve = g.get_by_label('ตารางเวร 8 ชั่วโมง'), g.get_by_label('ตารางเวร 12 ชั่วโมง')
+    eight.wait_for()
+    assert eight.is_checked() and not twelve.is_checked()
+    expect(eight).to_be_disabled()
+    legend = g.locator('main li').filter(has_text='เวรเช้า 12 ชม.')
+    expect(legend).to_have_count(0)
+    twelve.check()
+    expect(legend).to_have_count(1)
+    t.shot()
+
+    def run():
+        btn(g, 'ให้ AI จัดเวรให้').click()
+        btn(g, 'ใช้ผลเสนอนี้').click(timeout=180000)
+        g.get_by_text('ผลเสนอของ AI').wait_for(state='detached')
+        g.locator('tbody td button').first.wait_for()
+        g.wait_for_load_state('networkidle')
+        g.wait_for_timeout(1500)
+        return {x.strip() for x in g.locator('tbody td button[aria-label]').all_inner_texts()}
+
+    eight.uncheck()
+    expect(twelve).to_be_disabled()
+    letters = run()
+    assert {'ช12', 'ด12'} <= letters and not letters & {'ช', 'บ', 'ด'}, letters
+    short = [x for x in check_rules(g) if 'ต่ำกว่าเกณฑ์ขั้นต่ำ' in x]
+    assert not short, short[:3]
+    t.shot()
+    g.reload()
+    twelve.wait_for()
+    assert twelve.is_checked() and not eight.is_checked()
+    eight.check()
+    twelve.uncheck()
+    back = run()
+    assert back & {'ช', 'บ', 'ด'} and not back & {'ช12', 'ด12'}, back
+    t.shot()
+    return f'12 ชม.: {sorted(letters)} ไม่มีเวรที่คนขาด / กลับไป 8 ชม.: {sorted(back)}'
 
 
 def main():

@@ -5,6 +5,8 @@ import { CreateSchedulingRuleDto } from './dto/create-scheduling-rule.dto';
 import { UpdateSchedulingRuleDto } from './dto/update-scheduling-rule.dto';
 import { HARD_RULE_KEYS } from '../common/constants/rule-keys';
 
+const LIMIT_PARAMETER: Record<string, string> = { MIN_HOURS_BETWEEN_SHIFTS: 'minHours', MAX_CONSECUTIVE_LONG_DAYS: 'maxDays' };
+
 interface ActorContext {
   userId: string;
   hospitalId: string;
@@ -66,11 +68,13 @@ export class SchedulingRulesService {
       case 'MAX_HOURS_PER_DAY':
       case 'MAX_HOURS_PER_WEEK':
       case 'MAX_REGULAR_HOURS_PER_WEEK':
-      case 'MIN_HOURS_BETWEEN_SHIFTS': {
-        const hours = dto.parameters[dto.ruleKey === 'MIN_HOURS_BETWEEN_SHIFTS' ? 'minHours' : 'maxHours'];
-        const most = dto.ruleKey.endsWith('_PER_WEEK') ? 168 : 24;
-        if (typeof hours !== 'number' || !(hours > 0 && hours <= most)) {
-          throw new BadRequestException(`จำนวนชั่วโมงต้องมากกว่า 0 และไม่เกิน ${most}`);
+      case 'MIN_HOURS_BETWEEN_SHIFTS':
+      case 'MAX_CONSECUTIVE_LONG_DAYS': {
+        const hours = dto.parameters[LIMIT_PARAMETER[dto.ruleKey] ?? 'maxHours'];
+        const inDays = dto.ruleKey === 'MAX_CONSECUTIVE_LONG_DAYS';
+        const most = inDays ? 31 : dto.ruleKey.endsWith('_PER_WEEK') ? 168 : 24;
+        if (typeof hours !== 'number' || !(hours > 0 && hours <= most) || (inDays && !Number.isInteger(hours))) {
+          throw new BadRequestException(`จำนวน${inDays ? 'วัน' : 'ชั่วโมง'}ต้องมากกว่า 0 และไม่เกิน ${most}`);
         }
         if (dto.parameters.mode !== 'WARN' && dto.parameters.mode !== 'BLOCK') {
           throw new BadRequestException('กรุณาเลือกว่าให้เตือนหรือบังคับ');

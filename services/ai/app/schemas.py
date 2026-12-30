@@ -56,6 +56,7 @@ class ScheduleSuggestRequest(BaseModel):
     year: int
     staff: list[StaffMember]
     shift_types: list[dict[str, Any]]
+    allowed_shift_codes: list[str] = []  # เวรที่ให้ AI ใช้จัด เช่น เฉพาะ 8 ชม. (ว่าง = ทุกเวร) ส่วน shift_types ต้องส่งครบเพื่ออ่านกฎ
     rules: list[SchedulingRule]
     approved_leaves: list[dict[str, Any]] = []
     fixed_assignments: list[ConflictCheckAssignment] = []

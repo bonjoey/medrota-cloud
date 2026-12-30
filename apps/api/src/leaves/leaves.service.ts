@@ -1,4 +1,5 @@
 import { isNursing } from '../common/utils/position-level.util';
+import { leastStaffed, slotsOf } from '../common/utils/shift-coverage.util';
 import { dateFromKey, dateKeyOf, zonedDateKey } from '../common/utils/zoned-time.util';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { LeaveType } from '@prisma/client';
@@ -121,30 +122,40 @@ export class LeavesService {
     });
     const dedupedRules = preferWardSpecificRules(rules);
 
+    const shiftTypes = new Map((await this.prisma.shiftType.findMany({ where: { hospitalId } })).map((s) => [s.code, s]));
     const understaffedShifts: Array<{ date: string; shiftTypeCode: string; shiftName: string; currentCount: number; minimumRequired: number }> = [];
     const affectedShifts: Array<{ date: string; shiftTypeCode: string; scheduleId: string }> = [];
 
     for (const a of affected) {
       affectedShifts.push({ date: a.date.toISOString().slice(0, 10), shiftTypeCode: a.shiftType.code, scheduleId: a.scheduleId });
 
-      const rule = dedupedRules.find(
-        (r) => (r.parameters as Record<string, unknown>)?.shiftCode === a.shiftType.code && r.wardId === a.schedule.wardId,
-      ) ?? dedupedRules.find((r) => (r.parameters as Record<string, unknown>)?.shiftCode === a.shiftType.code);
-      if (!rule) continue;
-
-      const minRequired = Number((rule.parameters as Record<string, unknown>)?.min ?? 0);
-      const currentCount = await this.prisma.scheduleAssignment.count({
-        where: { scheduleId: a.scheduleId, date: a.date, shiftTypeId: a.shiftTypeId },
+      const leaving = new Set(slotsOf(a.shiftType));
+      const others = await this.prisma.scheduleAssignment.findMany({
+        where: { scheduleId: a.scheduleId, date: a.date, userId: { not: userId } },
+        include: { shiftType: true, user: { select: { positionLevel: true } } },
       });
-      // currentCount รวมตัวผู้ขอลาเองอยู่ด้วย — ถ้าลาแล้วจะเหลือ currentCount - 1
-      if (currentCount - 1 < minRequired) {
-        understaffedShifts.push({
-          date: a.date.toISOString().slice(0, 10),
-          shiftTypeCode: a.shiftType.code,
-          shiftName: a.shiftType.name,
-          currentCount: currentCount - 1,
-          minimumRequired: minRequired,
-        });
+      const onDuty = others.filter((o) => isNursing(o.user.positionLevel)).map((o) => o.shiftType);
+      // กฎของหอมาก่อนกฎทั้งโรงพยาบาล คนที่ลาเวร 12 ชม. อาจกระทบขั้นต่ำของหลายเวร
+      const byShift = new Map<string, (typeof dedupedRules)[number]>();
+      for (const r of dedupedRules) {
+        const code = String((r.parameters as Record<string, unknown>)?.shiftCode ?? '');
+        if ((r.wardId === null && !byShift.has(code)) || r.wardId === a.schedule.wardId) byShift.set(code, r);
+      }
+      for (const [code, rule] of byShift) {
+        const shift = shiftTypes.get(code);
+        const slots = shift ? slotsOf(shift).filter((slot) => leaving.has(slot)) : [];
+        if (!shift || slots.length === 0) continue;
+        const minimumRequired = Number((rule.parameters as Record<string, unknown>)?.min ?? 0);
+        const remaining = leastStaffed(slots, onDuty);
+        if (remaining < minimumRequired) {
+          understaffedShifts.push({
+            date: a.date.toISOString().slice(0, 10),
+            shiftTypeCode: code,
+            shiftName: shift.name,
+            currentCount: remaining,
+            minimumRequired,
+          });
+        }
       }
     }
 

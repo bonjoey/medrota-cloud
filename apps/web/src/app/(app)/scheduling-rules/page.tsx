@@ -13,7 +13,7 @@ import {
   type UserRecord,
   type Ward,
 } from '@/lib/api-client';
-import { RULE_LABELS, WORK_HOUR_RULES, hoursOf, workHourParameters, type RuleMode } from '@/lib/rule-labels';
+import { RULE_LABELS, WORK_HOUR_RULES, boundOf, hoursOf, workHourParameters, type RuleMode } from '@/lib/rule-labels';
 import { countFromPercent, percentOf } from '@/lib/staff-percent';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
@@ -214,7 +214,7 @@ export default function SchedulingRulesPage() {
       {!loading && missingWorkHourRules.length > 0 && (
         <Card className="mt-4 flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-sm">
-            <strong>เกณฑ์ชั่วโมงทำงานของสภาการพยาบาล พ.ศ. 2569:</strong> วันละไม่เกิน 12 ชม. สัปดาห์ละไม่เกิน 52 ชม. (เวรปกติ 48) พักระหว่างเวร 11 ชม.
+            <strong>เกณฑ์ชั่วโมงทำงานของสภาการพยาบาล พ.ศ. 2569:</strong> วันละไม่เกิน 12 ชม. สัปดาห์ละไม่เกิน 52 ชม. (เวรปกติ 48) พักระหว่างเวร 11 ชม. เวร 12 ชม. ติดกันไม่เกิน 3 วัน
             เริ่มใช้ 16 มี.ค. 2570 เพิ่มแบบเตือนไว้ก่อนได้ ตารางยังอนุมัติได้ตามเดิม
           </p>
           <Button variant="secondary" onClick={addWorkHourRules} disabled={saving}>
@@ -272,7 +272,7 @@ export default function SchedulingRulesPage() {
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">
                     {WORK_HOUR_RULES[r.ruleKey] ? (
                       <span className="font-sans text-sm text-ink">
-                        {WORK_HOUR_RULES[r.ruleKey].atLeast ? 'อย่างน้อย' : 'ไม่เกิน'} {hoursOf(r.parameters)} ชม.
+                        {boundOf(r.ruleKey)} {hoursOf(r.parameters)} {WORK_HOUR_RULES[r.ruleKey].unit === 'วัน' ? 'วัน' : 'ชม.'}
                       </span>
                     ) : (
                       JSON.stringify(r.parameters)
@@ -411,12 +411,12 @@ export default function SchedulingRulesPage() {
 
             {WORK_HOUR_RULES[form.ruleKey] && (
               <>
-                <Field label={WORK_HOUR_RULES[form.ruleKey].atLeast ? 'อย่างน้อย (ชั่วโมง)' : 'ไม่เกิน (ชั่วโมง)'}>
+                <Field label={`${boundOf(form.ruleKey)} (${WORK_HOUR_RULES[form.ruleKey].unit})`}>
                   <input
                     type="number"
-                    min="0.5"
+                    min={WORK_HOUR_RULES[form.ruleKey].unit === 'วัน' ? 1 : 0.5}
                     max={WORK_HOUR_RULES[form.ruleKey].max}
-                    step="0.5"
+                    step={WORK_HOUR_RULES[form.ruleKey].unit === 'วัน' ? 1 : 0.5}
                     required
                     className={inputClass}
                     value={form.hours}
