@@ -28,6 +28,8 @@ export interface ConflictCheckAssignmentPayload {
   user_id: string;
   date: string; // "YYYY-MM-DD"
   shift_type_code: string;
+  /** ใช้แยกชั่วโมงเวรปกติออกจาก OT */
+  is_overtime?: boolean;
 }
 
 export interface ConflictCheckRequestPayload {
@@ -61,6 +63,8 @@ export interface ConflictViolation {
 export interface ConflictCheckResult {
   is_valid: boolean;
   violations: ConflictViolation[];
+  /** กฎที่ตั้งเป็น "เตือน" ไม่ทำให้ is_valid เป็น false */
+  warnings?: ConflictViolation[];
 }
 
 export type RequiredByShift = Record<string, { RN: number; PN: number; NA: number }>;

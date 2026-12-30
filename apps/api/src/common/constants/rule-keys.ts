@@ -17,6 +17,11 @@ export const HARD_RULE_KEYS = [
   'MAX_CONSECUTIVE_SHIFTS', // parameters: { maxShifts: number } — เวรติดกันโดยไม่พัก ไม่มีแถวกฎ = 3
   'MIN_REST_HOURS', // parameters: {} — ห้าม Quick Return ระหว่างเวรข้ามเที่ยงคืนกับเวรเช้าวันถัดไป
   'APPROVED_LEAVE_BLOCK', // parameters: {} — รอ MVP 3 Sprint 9 (LeaveRequest)
+  // ชั่วโมงทำงานตามประกาศสภาการพยาบาล พ.ศ. 2569 — mode: 'WARN' แสดงเตือนแต่อนุมัติได้ | 'BLOCK' บังคับ
+  'MAX_HOURS_PER_DAY', // parameters: { maxHours: number; mode } นับ OT
+  'MAX_HOURS_PER_WEEK', // parameters: { maxHours: number; mode } นับ OT สัปดาห์จันทร์-อาทิตย์
+  'MAX_REGULAR_HOURS_PER_WEEK', // parameters: { maxHours: number; mode } ไม่นับ OT
+  'MIN_HOURS_BETWEEN_SHIFTS', // parameters: { minHours: number; mode }
 ] as const;
 
 export const SOFT_RULE_KEYS = [

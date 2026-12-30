@@ -13,24 +13,14 @@ import {
   type UserRecord,
   type Ward,
 } from '@/lib/api-client';
+import { RULE_LABELS, WORK_HOUR_RULES, hoursOf, workHourParameters, type RuleMode } from '@/lib/rule-labels';
 import { countFromPercent, percentOf } from '@/lib/staff-percent';
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, inputClass } from '@/components/ui';
 
 /** ต้องตรงกับ apps/api/src/common/constants/rule-keys.ts เป๊ะ ๆ (ADR-0002) */
-const HARD_RULE_KEYS = ['MIN_STAFF_PER_SHIFT', 'MAX_CONSECUTIVE_NIGHT_SHIFTS', 'MAX_CONSECUTIVE_SHIFTS', 'MIN_REST_HOURS', 'APPROVED_LEAVE_BLOCK'] as const;
+const HARD_RULE_KEYS = ['MIN_STAFF_PER_SHIFT', 'MAX_CONSECUTIVE_NIGHT_SHIFTS', 'MAX_CONSECUTIVE_SHIFTS', 'MIN_REST_HOURS', 'APPROVED_LEAVE_BLOCK', ...Object.keys(WORK_HOUR_RULES)];
 const SOFT_RULE_KEYS = ['NIGHT_SHIFT_FAIRNESS', 'HOLIDAY_SHIFT_FAIRNESS', 'SHIFT_PATTERN_CONTINUITY', 'PERSONAL_PREFERENCE'] as const;
 
-const RULE_LABELS: Record<string, string> = {
-  MIN_STAFF_PER_SHIFT: 'จำนวนเจ้าหน้าที่ขั้นต่ำต่อเวร',
-  MAX_CONSECUTIVE_NIGHT_SHIFTS: 'จำนวนเวรดึกต่อเนื่องสูงสุด',
-  MAX_CONSECUTIVE_SHIFTS: 'จำนวนเวรที่ขึ้นติดกันโดยไม่พักสูงสุด',
-  MIN_REST_HOURS: 'ห้ามขึ้นเวรต่อกันโดยพักไม่พอ',
-  APPROVED_LEAVE_BLOCK: 'ห้ามจัดเวรช่วงที่มีใบลาอนุมัติแล้ว',
-  NIGHT_SHIFT_FAIRNESS: 'ความเป็นธรรมของเวรดึก',
-  HOLIDAY_SHIFT_FAIRNESS: 'ความเป็นธรรมของเวรวันหยุด',
-  SHIFT_PATTERN_CONTINUITY: 'ความต่อเนื่องของรูปแบบเวร',
-  PERSONAL_PREFERENCE: 'ความต้องการส่วนบุคคล',
-};
 
 interface FormState {
   wardId: string;
@@ -42,6 +32,8 @@ interface FormState {
   minPercent: string | null;
   maxConsecutiveDays: string;
   maxShifts: string;
+  hours: string;
+  mode: RuleMode;
   weight: string;
   isActive: boolean;
 }
@@ -55,6 +47,8 @@ const emptyForm: FormState = {
   minPercent: null,
   maxConsecutiveDays: '3',
   maxShifts: '3',
+  hours: '',
+  mode: 'WARN',
   weight: '5',
   isActive: true,
 };
@@ -64,6 +58,7 @@ function buildParameters(form: FormState): Record<string, unknown> {
   if (form.ruleKey === 'MAX_CONSECUTIVE_NIGHT_SHIFTS')
     return { shiftCode: form.shiftCode || undefined, maxConsecutiveDays: Number(form.maxConsecutiveDays) };
   if (form.ruleKey === 'MAX_CONSECUTIVE_SHIFTS') return { maxShifts: Number(form.maxShifts) };
+  if (WORK_HOUR_RULES[form.ruleKey]) return workHourParameters(form.ruleKey, Number(form.hours), form.mode);
   return {};
 }
 
@@ -122,6 +117,8 @@ export default function SchedulingRulesPage() {
       minPercent: null,
       maxConsecutiveDays: typeof p.maxConsecutiveDays === 'number' ? String(p.maxConsecutiveDays) : '3',
       maxShifts: typeof p.maxShifts === 'number' ? String(p.maxShifts) : '3',
+      hours: WORK_HOUR_RULES[r.ruleKey] ? String(hoursOf(p)) : '',
+      mode: p.mode === 'BLOCK' ? 'BLOCK' : 'WARN',
       weight: r.weight != null ? String(r.weight) : '5',
       isActive: r.isActive,
     });
@@ -166,6 +163,28 @@ export default function SchedulingRulesPage() {
     }
   }
 
+  const missingWorkHourRules = Object.keys(WORK_HOUR_RULES).filter((k) => !rules.some((r) => r.ruleKey === k));
+
+  /** เพิ่มเฉพาะข้อที่ยังไม่มี แบบเตือน ทั้งโรงพยาบาล */
+  async function addWorkHourRules() {
+    setSaving(true);
+    setError(null);
+    try {
+      for (const ruleKey of missingWorkHourRules) {
+        await schedulingRulesApi.create({
+          ruleType: 'HARD',
+          ruleKey,
+          parameters: workHourParameters(ruleKey, WORK_HOUR_RULES[ruleKey].hours, 'WARN'),
+          isActive: true,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'เพิ่มเกณฑ์ไม่สำเร็จ');
+    }
+    await load();
+    setSaving(false);
+  }
+
   async function handleCalibrate(r: SchedulingRule) {
     try {
       await schedulingRulesApi.calibrate(r.id);
@@ -192,6 +211,17 @@ export default function SchedulingRulesPage() {
       />
 
       {error && <Alert kind="error">{error}</Alert>}
+      {!loading && missingWorkHourRules.length > 0 && (
+        <Card className="mt-4 flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-sm">
+            <strong>เกณฑ์ชั่วโมงทำงานของสภาการพยาบาล พ.ศ. 2569:</strong> วันละไม่เกิน 12 ชม. สัปดาห์ละไม่เกิน 52 ชม. (เวรปกติ 48) พักระหว่างเวร 11 ชม.
+            เริ่มใช้ 16 มี.ค. 2570 เพิ่มแบบเตือนไว้ก่อนได้ ตารางยังอนุมัติได้ตามเดิม
+          </p>
+          <Button variant="secondary" onClick={addWorkHourRules} disabled={saving}>
+            {saving ? 'กำลังเพิ่ม...' : `เพิ่มเกณฑ์นี้ ${missingWorkHourRules.length} ข้อ`}
+          </Button>
+        </Card>
+      )}
 
       <Card className="mt-4 p-0 overflow-x-auto">
         {loading ? (
@@ -231,14 +261,22 @@ export default function SchedulingRulesPage() {
               {rules.map((r) => (
                 <tr key={r.id} className="border-b border-gray-100">
                   <td className="px-4 py-3">
-                    <Badge color={r.ruleType === 'HARD' ? '#DC2626' : '#3B82F6'}>
-                      {r.ruleType === 'HARD' ? 'บังคับ' : 'ให้น้ำหนัก'}
-                    </Badge>
+                    {WORK_HOUR_RULES[r.ruleKey] && r.parameters.mode !== 'BLOCK' ? (
+                      <Badge color="#B45309">เตือน</Badge>
+                    ) : (
+                      <Badge color={r.ruleType === 'HARD' ? '#DC2626' : '#3B82F6'}>{r.ruleType === 'HARD' ? 'บังคับ' : 'ให้น้ำหนัก'}</Badge>
+                    )}
                   </td>
                   <td className="px-4 py-3">{RULE_LABELS[r.ruleKey] ?? r.ruleKey}</td>
                   <td className="px-4 py-3">{wards.find((w) => w.id === r.wardId)?.name ?? 'ทั้งโรงพยาบาล'}</td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">
-                    {JSON.stringify(r.parameters)}
+                    {WORK_HOUR_RULES[r.ruleKey] ? (
+                      <span className="font-sans text-sm text-ink">
+                        {WORK_HOUR_RULES[r.ruleKey].atLeast ? 'อย่างน้อย' : 'ไม่เกิน'} {hoursOf(r.parameters)} ชม.
+                      </span>
+                    ) : (
+                      JSON.stringify(r.parameters)
+                    )}
                     {r.ruleKey === 'MIN_STAFF_PER_SHIFT' && nursesIn(r.wardId).length > 0 && (
                       <p className="font-sans text-sm">
                         {String(r.parameters.min)} คน = {percentOf(Number(r.parameters.min), nursesIn(r.wardId).length)}% ของพยาบาล {nursesIn(r.wardId).length} คน
@@ -291,7 +329,7 @@ export default function SchedulingRulesPage() {
               </select>
             </Field>
             <Field label="กฎ">
-              <select className={inputClass} value={form.ruleKey} onChange={(e) => setForm({ ...form, ruleKey: e.target.value })}>
+              <select className={inputClass} value={form.ruleKey} onChange={(e) => setForm({ ...form, ruleKey: e.target.value, hours: String(WORK_HOUR_RULES[e.target.value]?.hours ?? '') })}>
                 {ruleKeyOptions.map((k) => (
                   <option key={k} value={k}>
                     {RULE_LABELS[k]}
@@ -371,11 +409,38 @@ export default function SchedulingRulesPage() {
               </>
             )}
 
+            {WORK_HOUR_RULES[form.ruleKey] && (
+              <>
+                <Field label={WORK_HOUR_RULES[form.ruleKey].atLeast ? 'อย่างน้อย (ชั่วโมง)' : 'ไม่เกิน (ชั่วโมง)'}>
+                  <input
+                    type="number"
+                    min="0.5"
+                    max={WORK_HOUR_RULES[form.ruleKey].max}
+                    step="0.5"
+                    required
+                    className={inputClass}
+                    value={form.hours}
+                    onChange={(e) => setForm({ ...form, hours: e.target.value })}
+                  />
+                </Field>
+                <Field label="เมื่อเกินเกณฑ์">
+                  <select className={inputClass} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as RuleMode })}>
+                    <option value="WARN">เตือน แต่ยังอนุมัติได้</option>
+                    <option value="BLOCK">บังคับ อนุมัติไม่ได้</option>
+                  </select>
+                </Field>
+                <p className="text-sm text-ink-muted">
+                  ใช้กับ RN PN NA สัปดาห์นับจันทร์ถึงอาทิตย์
+                  {form.mode === 'BLOCK' && ' เมื่อบังคับ ตารางที่มีการควบเวรหรือชั่วโมงเกินจะอนุมัติและแลกเวรไม่ได้จนกว่าจะแก้'}
+                </p>
+              </>
+            )}
+
             {form.ruleKey === 'MAX_CONSECUTIVE_NIGHT_SHIFTS' && (
               <>
                 <Field label="ประเภทเวร (ไม่บังคับ)">
                   <select className={inputClass} value={form.shiftCode} onChange={(e) => setForm({ ...form, shiftCode: e.target.value })}>
-                    <option value="">— ทุกประเภทเวร —</option>
+                    <option value="">— เวรดึก —</option>
                     {shiftTypes.map((s) => (
                       <option key={s.id} value={s.code}>
                         {s.name}

@@ -22,7 +22,11 @@ export async function readableMessages(prisma: PrismaService, hospitalId: string
   );
 }
 
-export async function nameViolations<T extends { violations: Array<{ message: string }> }>(prisma: PrismaService, hospitalId: string, result: T): Promise<T> {
-  const messages = await readableMessages(prisma, hospitalId, result.violations.map((v) => v.message));
-  return { ...result, violations: result.violations.map((v, i) => ({ ...v, message: messages[i] })) };
+type Finding = { message: string };
+export async function nameViolations<T extends { violations: Finding[]; warnings?: Finding[] }>(prisma: PrismaService, hospitalId: string, result: T): Promise<T> {
+  const warnings = result.warnings ?? [];
+  const all = [...result.violations, ...warnings];
+  const messages = await readableMessages(prisma, hospitalId, all.map((v) => v.message));
+  const named = all.map((v, i) => ({ ...v, message: messages[i] }));
+  return { ...result, violations: named.slice(0, result.violations.length), warnings: named.slice(result.violations.length) };
 }

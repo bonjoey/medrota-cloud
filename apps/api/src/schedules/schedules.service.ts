@@ -403,6 +403,7 @@ export class SchedulesService {
         user_id: a.userId,
         date: a.date.toISOString().slice(0, 10),
         shift_type_code: a.shiftType.code,
+        is_overtime: a.isOvertime || a.overtimeClaimed,
       })),
       support_user_ids: assignments.filter((a) => !isNursing(a.user.positionLevel)).map((a) => a.userId),
       adjacent_assignments: await fetchAdjacentAssignments(this.prisma, assignments.map((a) => a.userId), schedule),

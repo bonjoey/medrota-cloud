@@ -172,6 +172,7 @@ export class AiJobService {
       user_id: a.userId,
       date: a.date.toISOString().slice(0, 10),
       shift_type_code: a.shiftType.code,
+      is_overtime: a.isOvertime || a.overtimeClaimed,
     }));
 
     const payload = {

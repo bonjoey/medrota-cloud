@@ -16,6 +16,7 @@ import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from app.schemas import (
@@ -77,6 +78,35 @@ def follows_directly(night: dict, following: dict, d: date) -> bool:
     return bool(first and second and second[0] <= first[1])
 
 
+# เกณฑ์ชั่วโมงทำงานตามประกาศสภาการพยาบาล พ.ศ. 2569 (เริ่มใช้ 16 มี.ค. 2570 ตามฉบับที่ 2)
+# parameters.mode = "BLOCK" บังคับ / อย่างอื่นคือเตือน: ตรวจแล้วแสดงแต่อนุมัติได้ และ AI พยายามเลี่ยง
+HOUR_LIMIT_KEYS = ("MAX_HOURS_PER_DAY", "MAX_HOURS_PER_WEEK", "MAX_REGULAR_HOURS_PER_WEEK")
+REST_KEY = "MIN_HOURS_BETWEEN_SHIFTS"
+
+
+def work_hour_rules(rules: list) -> list[tuple[str, float, bool]]:
+    """[(rule_key, จำนวนชั่วโมง, บังคับหรือไม่)]"""
+    found = []
+    for r in rules:
+        if r.rule_type.value != "HARD" or r.rule_key not in (*HOUR_LIMIT_KEYS, REST_KEY):
+            continue
+        hours = r.parameters.get("minHours" if r.rule_key == REST_KEY else "maxHours")
+        if hours:
+            found.append((r.rule_key, float(hours), r.parameters.get("mode") == "BLOCK"))
+    return found
+
+
+def week_start(d: date) -> date:
+    """สัปดาห์นับจันทร์ถึงอาทิตย์ ตามวันที่ของช่องในตาราง"""
+    return d - timedelta(days=d.weekday())
+
+
+def rest_hours(first: tuple[datetime, datetime], second: tuple[datetime, datetime]) -> float:
+    """เวลาพักระหว่างสองเวร ติดลบ = เวลาทับกัน (กฎ NO_DOUBLE_BOOKING ดูแลอยู่แล้ว)"""
+    earlier, later = sorted((first, second))
+    return (later[0] - earlier[1]).total_seconds() / 3600
+
+
 def max_consecutive_shifts(rules: list) -> int:
     """กฎบังคับเสมอแม้ไม่มีแถวกฎ — แถวกฎใช้เปลี่ยนตัวเลขเท่านั้น"""
     limits = [
@@ -120,6 +150,8 @@ class HardConstraintBuilder:
         # literal object จริงแยกไว้ใน assumption_lits สำหรับส่งให้ model.AddAssumptions()
         self.assumptions: dict[int, tuple[str, str]] = {}
         self.assumption_lits: list[cp_model.IntVar] = []
+        # ค่าปรับของกฎที่ตั้งเป็น "เตือน" [(ตัวแปร, น้ำหนัก)]
+        self.warning_terms: list[tuple[cp_model.IntVar, int]] = []
 
         # MVP 2 Sprint 8: Incremental Re-solve — วันนอก resolve_window ถูกตรึงตาม
         # fixed_assignments ทั้งหมด (ทั้งที่มีเวรและวันว่าง) ส่วนในหน้าต่างปล่อยให้ Solver
@@ -371,6 +403,97 @@ class HardConstraintBuilder:
                     lit = self._assume("MIN_REST_HOURS", f"{a.user_id} ต้องไม่ขึ้นเวรเช้าต่อจากเวรดึกข้ามเดือน (วันที่ {day.isoformat()})")
                     self.model.Add(self.x[(a.user_id, day, sc)] == 0).OnlyEnforceIf(lit)
 
+    def add_work_hour_limits(self) -> None:
+        """ชั่วโมงต่อวัน ต่อสัปดาห์ และเวลาพักระหว่างเวร: บังคับเป็น Hard ส่วนเตือนเป็นค่าปรับใน objective
+        เวรที่ถูกตรึงไว้และเกินเกณฑ์อยู่แล้ว ตัวจัดเวรแก้ไม่ได้ จึงแค่ห้ามเพิ่ม"""
+        active = work_hour_rules(self.request.rules)
+        if not active:
+            return
+        hours = {sc: shift_hours(meta) for sc, meta in self.shift_by_code.items()}
+        overtime = {(a.user_id, a.date, a.shift_type_code) for a in self.request.fixed_assignments if a.is_overtime}
+        adjacent: dict[str, list] = defaultdict(list)
+        for a in self.request.adjacent_assignments:
+            if a.user_id in self.user_level and a.shift_type_code in hours:
+                adjacent[a.user_id].append(a)
+
+        for key, limit, block in active:
+            if key == REST_KEY:
+                self._add_rest_hours(limit, block, adjacent)
+                continue
+            per_day = key == "MAX_HOURS_PER_DAY"
+            regular_only = key == "MAX_REGULAR_HOURS_PER_WEEK"
+            periods: dict[date, list[date]] = defaultdict(list)
+            for d in self.days:
+                periods[d if per_day else week_start(d)].append(d)
+            for u in self.users:
+                for start, days in periods.items():
+                    cells = [
+                        (d, sc)
+                        for d in days
+                        for sc in self.shift_codes
+                        if not (regular_only and self._pinned(u, d, sc) and (u, d, sc) in overtime)
+                    ]
+                    # หน่วยนาที เพราะตัวแปรของ CP-SAT เป็นจำนวนเต็ม
+                    outside = 0 if per_day else sum(
+                        round(hours[a.shift_type_code] * 60)
+                        for a in adjacent[u]
+                        if week_start(a.date) == start and not (regular_only and a.is_overtime)
+                    )
+                    fixed = outside + sum(round(hours[sc] * 60) for d, sc in cells if self._pinned(u, d, sc))
+                    allowed = max(round(limit * 60), fixed)
+                    total = outside + sum(self.x[(u, d, sc)] * round(hours[sc] * 60) for d, sc in cells)
+                    most = outside + sum(max(hours.values()) * 60 * self.max_shifts_on(u, d) for d in days)
+                    if most <= allowed:
+                        continue
+                    if block:
+                        unit = "วันที่" if per_day else "สัปดาห์ที่เริ่ม"
+                        lit = self._assume(key, f"{u} ทำงานได้ไม่เกิน {limit:g} ชั่วโมงใน{unit} {start.isoformat()}")
+                        self.model.Add(total <= allowed).OnlyEnforceIf(lit)
+                    else:
+                        over = self.model.NewIntVar(0, int(most), f"over_{key}_{u}_{start}")
+                        self.model.Add(over * 60 >= total - allowed)
+                        self.warning_terms.append((over, 2))
+
+    def _add_rest_hours(self, minimum: float, block: bool, adjacent: dict[str, list]) -> None:
+        base = self.days[0]
+        windows = {(sc, k): shift_window(meta, base + timedelta(days=k)) for sc, meta in self.shift_by_code.items() for k in range(3)}
+
+        def too_close(a: str, b: str, gap_days: int) -> bool:
+            first, second = windows[(a, 0)], windows[(b, gap_days)]
+            return bool(first and second and 0 <= rest_hours(first, second) < minimum)
+
+        pairs = [(a, b, k) for k in range(3) for a in self.shift_codes for b in self.shift_codes if (k or a < b) and too_close(a, b, k)]
+        for u in self.users:
+            for i, d in enumerate(self.days):
+                for a, b, k in pairs:
+                    if i + k >= len(self.days) or (k == 0 and self.max_shifts_on(u, d) == 1):
+                        continue
+                    later = self.days[i + k]
+                    if self._pinned(u, d, a) and self._pinned(u, later, b):
+                        continue
+                    both = self.x[(u, d, a)] + self.x[(u, later, b)]
+                    if block:
+                        lit = self._assume(REST_KEY, f"{u} ต้องพักอย่างน้อย {minimum:g} ชั่วโมงระหว่าง เวร {a} วันที่ {d.isoformat()} กับ เวร {b} วันที่ {later.isoformat()}")
+                        self.model.Add(both <= 1).OnlyEnforceIf(lit)
+                    else:
+                        short = self.model.NewBoolVar(f"rest_{u}_{d}_{a}_{b}_{k}")
+                        self.model.Add(short >= both - 1)
+                        self.warning_terms.append((short, 10))
+            for other in adjacent[u]:
+                for d in self.days:
+                    k = (d - other.date).days
+                    if abs(k) > 2:
+                        continue
+                    for sc in self.shift_codes:
+                        near = too_close(other.shift_type_code, sc, k) if k > 0 else too_close(sc, other.shift_type_code, -k)
+                        if not near or self._pinned(u, d, sc):
+                            continue
+                        if block:
+                            lit = self._assume(REST_KEY, f"{u} ต้องพักอย่างน้อย {minimum:g} ชั่วโมงจากเวรของเดือนข้างเคียง (วันที่ {d.isoformat()})")
+                            self.model.Add(self.x[(u, d, sc)] == 0).OnlyEnforceIf(lit)
+                        else:
+                            self.warning_terms.append((self.x[(u, d, sc)], 10))
+
     def build_all(self) -> None:
         self.add_no_double_booking()
         self.add_approved_leave_block()
@@ -381,6 +504,7 @@ class HardConstraintBuilder:
         self.add_min_rest_between_shifts()
         self.add_rest_across_months()
         self.add_max_consecutive_shifts()
+        self.add_work_hour_limits()
         self.add_fixed_assignment_pins()
         self.add_replacement_cap()
 
@@ -479,8 +603,13 @@ def _build_soft_objective(model: cp_model.CpModel, builder: HardConstraintBuilde
                 terms.append((sum(transitions), weight))
 
     terms.extend(_fatigue_terms(builder, request.fatigue_scores, night_codes))
+    terms.extend(builder.warning_terms)
 
-    if request.required_fte:
+    # รู้จำนวนคนที่ต้องใช้จากผลคาดการณ์ หรือจากกฎขั้นต่ำที่ตั้งครบทุกเวร
+    staffed = {
+        r.parameters.get("shiftCode") for r in request.rules if r.rule_type.value == "HARD" and r.rule_key == "MIN_STAFF_PER_SHIFT"
+    }
+    if request.required_fte or staffed >= set(builder.shift_codes):
         # เมื่อรู้กำลังคนที่ต้องใช้แล้ว ไม่จัดคนเกินจำเป็น และกระจายจำนวนเวรให้ใกล้กัน
         # (ไม่รวมผู้ที่กำลังได้รับการผ่อนเวร ไม่เช่นนั้นสองเงื่อนไขจะหักล้างกัน)
         relieved = {u for u, v in request.fatigue_scores.items() if v >= FATIGUE_RELIEF_SCORE}
@@ -974,4 +1103,64 @@ def check_conflicts(request: ConflictCheckRequest) -> ConflictCheckResult:
                             )
                         )
 
-    return ConflictCheckResult(is_valid=len(violations) == 0, violations=violations)
+    warnings: list[ConflictViolation] = []
+    for key, limit, block in work_hour_rules(request.rules):
+        (violations if block else warnings).extend(_work_hour_findings(key, limit, request, shift_by_code, timeline))
+
+    return ConflictCheckResult(is_valid=len(violations) == 0, violations=violations, warnings=warnings)
+
+
+HOUR_LIMIT_TEXT = {
+    "MAX_HOURS_PER_DAY": "ทำงานวันที่ {period} รวม {total:g} ชม. เกินเกณฑ์ {limit:g} ชม. ต่อวัน (นับ OT)",
+    "MAX_HOURS_PER_WEEK": "ทำงานสัปดาห์ {period} รวม {total:g} ชม. เกินเกณฑ์ {limit:g} ชม. ต่อสัปดาห์ (นับ OT)",
+    "MAX_REGULAR_HOURS_PER_WEEK": "ทำงานเวรปกติสัปดาห์ {period} รวม {total:g} ชม. เกินเกณฑ์ {limit:g} ชม. ต่อสัปดาห์ (ไม่นับ OT)",
+}
+
+
+def _work_hour_findings(
+    key: str,
+    limit: float,
+    request: ConflictCheckRequest,
+    shift_by_code: dict[str, dict],
+    timeline: dict[str, list[tuple[datetime, datetime, ConflictCheckAssignment]]],
+) -> list[ConflictViolation]:
+    """ความหมายเดียวกับ HardConstraintBuilder.add_work_hour_limits ใช้กับ RN PN NA ไม่รวม จนท."""
+    in_month = {a.assignment_id for a in request.assignments}
+    support = set(request.support_user_ids)
+    night_codes = {sc for sc, meta in shift_by_code.items() if meta.get("crossesMidnight")}
+    found: list[ConflictViolation] = []
+
+    def add(message: str, items: list[ConflictCheckAssignment]) -> None:
+        # เวรของเดือนข้างเคียงใช้คำนวณเท่านั้น รายงานเมื่อมีเวรของเดือนนี้เกี่ยวข้อง
+        if any(i.assignment_id in in_month for i in items):
+            locations = [
+                ConflictLocation(assignment_id=i.assignment_id, user_id=i.user_id, date=i.date, shift_type_code=i.shift_type_code)
+                for i in items
+            ]
+            found.append(ConflictViolation(rule_key=key, message=message, locations=locations))
+
+    for uid, row in timeline.items():
+        if uid in support:
+            continue
+        if key == REST_KEY:
+            for (s1, e1, a), (s2, e2, b) in pairwise(row):
+                rest = rest_hours((s1, e1), (s2, e2))
+                # ดึกต่อเช้าทันทีเป็นข้อขัดแย้งของ MIN_REST_HOURS อยู่แล้ว ไม่รายงานซ้ำ
+                always_blocked = rest == 0 and a.shift_type_code in night_codes and b.shift_type_code not in night_codes and b.date > a.date
+                if 0 <= rest < limit and not always_blocked:
+                    add(
+                        f"{uid} พักระหว่าง เวร {a.shift_type_code} วันที่ {a.date.isoformat()} กับ เวร {b.shift_type_code} "
+                        f"วันที่ {b.date.isoformat()} เพียง {rest:g} ชม. ต่ำกว่าเกณฑ์ {limit:g} ชม.",
+                        [a, b],
+                    )
+            continue
+        groups: dict[date, list[ConflictCheckAssignment]] = defaultdict(list)
+        for _s, _e, a in row:
+            if not (key == "MAX_REGULAR_HOURS_PER_WEEK" and a.is_overtime):
+                groups[a.date if key == "MAX_HOURS_PER_DAY" else week_start(a.date)].append(a)
+        for start, items in groups.items():
+            total = sum(shift_hours(shift_by_code[i.shift_type_code]) for i in items)
+            if total > limit:
+                period = start.isoformat() if key == "MAX_HOURS_PER_DAY" else f"{start.isoformat()} ถึง {(start + timedelta(days=6)).isoformat()}"
+                add(f"{uid} " + HOUR_LIMIT_TEXT[key].format(period=period, total=total, limit=limit), items)
+    return found

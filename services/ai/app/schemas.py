@@ -115,6 +115,7 @@ class ConflictCheckAssignment(BaseModel):
     user_id: str
     date: date
     shift_type_code: str
+    is_overtime: bool = False  # ใช้แยกชั่วโมงเวรปกติออกจาก OT
 
 
 class ConflictCheckRequest(BaseModel):
@@ -159,6 +160,7 @@ class ConflictCheckResult(BaseModel):
 
     is_valid: bool
     violations: list[ConflictViolation] = []
+    warnings: list[ConflictViolation] = []  # กฎที่ตั้งเป็น "เตือน" ไม่ทำให้ is_valid เป็น False
 
 
 class CensusDay(BaseModel):

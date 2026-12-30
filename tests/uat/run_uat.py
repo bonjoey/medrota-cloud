@@ -1760,6 +1760,53 @@ def _(t):
     return f'วันหยุดในเดือน {len(texts)} ช่องแสดง O ทุกช่อง'
 
 
+@test(76, S)
+def _(t):
+    """เกณฑ์ชั่วโมงทำงาน 4 ข้อ: เพิ่มแบบเตือนแล้วยังอนุมัติได้ ตั้งเป็นบังคับแล้วอนุมัติไม่ได้"""
+    g = t.open('/scheduling-rules')
+    rows = g.locator('tbody tr')
+    rows.first.wait_for()
+    btn(g, 'เพิ่มเกณฑ์นี้ 4 ข้อ').click()
+    warn = rows.filter(has_text='เตือน')
+    expect(warn).to_have_count(4)
+    expect(btn(g, re.compile('^เพิ่มเกณฑ์นี้'))).to_have_count(0)
+    t.shot()
+    text = ' / '.join(warn.all_inner_texts())
+    assert all(x in text for x in ('ไม่เกิน 12 ชม.', 'ไม่เกิน 52 ชม.', 'ไม่เกิน 48 ชม.', 'อย่างน้อย 11 ชม.')), text
+
+    g = open_schedule(t, MED1)
+    before = check_rules(g)
+    box = g.get_by_label('ข้อเตือน', exact=True)
+    box.wait_for()
+    lines = box.locator('summary').all_inner_texts()
+    assert any('เวลาพักระหว่างเวร' in x for x in lines), lines
+    box.locator('summary').filter(has_text='เวลาพักระหว่างเวร').click()
+    first = box.locator('details[open] li').first.inner_text()
+    assert 'ต่ำกว่าเกณฑ์ 11 ชม.' in first and 'NIGHT' not in first and 'AFTERNOON' not in first, first
+    t.shot(box)
+
+    t.open('/scheduling-rules')
+    rest = rows.filter(has_text='เวลาพักระหว่างเวร')
+    btn(rest, 'แก้ไข').click()
+    m = modal(g)
+    assert field(m, 'อย่างน้อย').input_value() == '11'
+    field(m, 'เมื่อเกินเกณฑ์').select_option(label='บังคับ อนุมัติไม่ได้')
+    t.shot()
+    btn(m, 'บันทึก').click()
+    m.wait_for(state='detached')
+    expect(rest).to_contain_text('บังคับ')
+    open_schedule(t, MED1)
+    after = check_rules(g)
+    assert len(after) > len(before) and any('ต่ำกว่าเกณฑ์ 11 ชม.' in x for x in after), after[:3]
+    t.open('/scheduling-rules')
+    for name in ('ชั่วโมงทำงานรวมต่อวัน', 'ชั่วโมงทำงานรวมต่อสัปดาห์', 'ชั่วโมงเวรปกติต่อสัปดาห์', 'เวลาพักระหว่างเวร'):
+        row = rows.filter(has_text=name)
+        g.once('dialog', lambda d: d.accept())
+        btn(row, 'ลบ').click()
+        expect(row).to_have_count(0)
+    return 'เตือน: ' + ' / '.join(lines) + f' | ตั้งบังคับ: ข้อขัดแย้งเพิ่มจาก {len(before)} เป็น {len(after)}'
+
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=args.chrome, args=['--no-sandbox'])

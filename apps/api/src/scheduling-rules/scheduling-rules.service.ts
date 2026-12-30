@@ -63,6 +63,20 @@ export class SchedulingRulesService {
           );
         }
         break;
+      case 'MAX_HOURS_PER_DAY':
+      case 'MAX_HOURS_PER_WEEK':
+      case 'MAX_REGULAR_HOURS_PER_WEEK':
+      case 'MIN_HOURS_BETWEEN_SHIFTS': {
+        const hours = dto.parameters[dto.ruleKey === 'MIN_HOURS_BETWEEN_SHIFTS' ? 'minHours' : 'maxHours'];
+        const most = dto.ruleKey.endsWith('_PER_WEEK') ? 168 : 24;
+        if (typeof hours !== 'number' || !(hours > 0 && hours <= most)) {
+          throw new BadRequestException(`จำนวนชั่วโมงต้องมากกว่า 0 และไม่เกิน ${most}`);
+        }
+        if (dto.parameters.mode !== 'WARN' && dto.parameters.mode !== 'BLOCK') {
+          throw new BadRequestException('กรุณาเลือกว่าให้เตือนหรือบังคับ');
+        }
+        break;
+      }
       default:
         break;
     }

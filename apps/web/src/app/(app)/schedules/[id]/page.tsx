@@ -29,6 +29,8 @@ import { Alert, Badge, Button, Card, Modal, Spinner } from '@/components/ui';
 import { RosterGrid, RosterToolbar, ShiftLegend, todayKey, weeksOfMonth, type RosterPerson, type RosterShift, type RosterView } from '@/components/roster-grid';
 import { Popover, ShiftCard, ShiftEditor } from '@/components/shift-popover';
 import { THAI_MONTHS, formatDateTime, formatDay } from '@/lib/overtime-format';
+import { RuleWarnings } from '@/components/rule-warnings';
+import { RULE_LABELS } from '@/lib/rule-labels';
 import { FatiguePreviewCard } from '@/components/fatigue-preview';
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -524,6 +526,8 @@ export default function ScheduleDetailPage() {
         </Alert>
       )}
 
+      {conflictResult && checkIsCurrent && <RuleWarnings warnings={conflictResult.warnings} />}
+
       {/* FR-AI01 (MVP 2 Sprint 5): สถานะงาน AI + Preview Overlay + Quality Metrics */}
       {!aiJob && aiJobError && <Alert kind="error">{aiJobError}</Alert>}
       {aiJob && (
@@ -554,7 +558,7 @@ export default function ScheduleDetailPage() {
                 <p className="mt-1">{aiJob.infeasibleReason?.explanation ?? 'เกิดข้อผิดพลาดไม่ทราบสาเหตุ'}</p>
                 {aiJob.infeasibleReason && aiJob.infeasibleReason.conflicting_rule_keys.length > 0 && (
                   <p className="mt-1 text-xs">
-                    เงื่อนไขที่ขัดแย้งกัน: {aiJob.infeasibleReason.conflicting_rule_keys.join(', ')}
+                    เงื่อนไขที่ขัดแย้งกัน: {aiJob.infeasibleReason.conflicting_rule_keys.map((k) => RULE_LABELS[k] ?? k).join(', ')}
                   </p>
                 )}
                 {aiJob.infeasibleReason && aiJob.infeasibleReason.suggested_relaxations.length > 0 && (

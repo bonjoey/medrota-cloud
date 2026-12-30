@@ -273,6 +273,8 @@ export interface ConflictViolation {
 export interface ConflictCheckResult {
   is_valid: boolean;
   violations: ConflictViolation[];
+  /** กฎที่ตั้งเป็น "เตือน" ไม่กันการอนุมัติ */
+  warnings: ConflictViolation[];
 }
 
 export interface ScheduleChangeLog {
